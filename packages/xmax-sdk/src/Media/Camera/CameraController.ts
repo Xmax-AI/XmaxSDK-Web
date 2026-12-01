@@ -78,14 +78,24 @@ export class CameraController implements CameraControlling {
    */
   private activeTrack?: RealtimeVideoTrack;
 
-  /** The active browser camera. */
+  /**
+   * The active browser camera.
+   */
   private capture?: CameraCapture;
 
-  /** The target media format, independent of uplink adaptation. */
+  /**
+   * The target media format, independent of uplink adaptation.
+   */
   private targetFormat?: RealtimeVideoFormat;
 
-  /** Microphone capture and RTC bindings belong to a connection, rather than to preview. */
+  /**
+   * The microphone track owned by the active connection.
+   */
   private microphone?: MediaStreamTrack;
+
+  /**
+   * Whether connection cleanup must destroy the RTC adapter.
+   */
   private rtcPrepared = false;
 
   /**
@@ -342,7 +352,9 @@ export class CameraController implements CameraControlling {
   /**
    * Prepares the browser tracks for RTC publication, starting microphone input only on connection.
    */
-  async prepareForConnection(signal: AbortSignal): Promise<void> {
+  async prepareForConnection(
+    signal: AbortSignal
+  ): Promise<void> {
     const videoTrack = this.activeTrack?.mediaStreamTrack;
     const rtc = this.rtcManager;
     if (!videoTrack) {
@@ -377,7 +389,9 @@ export class CameraController implements CameraControlling {
     await rtc.setExternalMediaTracks({ videoTrack, audioTrack: this.microphone, source: "camera" });
   }
 
-  /** Releases connection-owned audio and RTC track clones while leaving camera preview available. */
+  /**
+   * Releases connection-owned audio and RTC track clones while leaving camera preview available.
+   */
   async releaseConnectionMedia(): Promise<void> {
     const microphone = this.microphone;
     this.microphone = undefined;
@@ -477,7 +491,9 @@ export class CameraController implements CameraControlling {
    * @returns The stream with updated camera media.
    * @throws Rejects without active capture or if switching fails.
    */
-  async switchCamera(signal: AbortSignal): Promise<RealtimeMediaStream> {
+  async switchCamera(
+    signal: AbortSignal
+  ): Promise<RealtimeMediaStream> {
     const track = this.activeTrack;
     const position = track?.position;
     const format = this.targetFormat;
@@ -536,7 +552,9 @@ export class CameraController implements CameraControlling {
     });
   }
 
-  /** Reports frame processing failures only for the camera committed as the active input. */
+  /**
+   * Reports frame processing failures only for the camera committed as the active input.
+   */
   private async openCapture(
     format: RealtimeVideoFormat,
     captureFormat: CameraStreamOptions["captureFormat"],

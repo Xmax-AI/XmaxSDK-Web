@@ -27,6 +27,9 @@ export enum RealtimeModel {
    */
   x2_1 = "x2.1",
 
+  /**
+   * The X2.1 Fix model, with X2.1 defaults and a dedicated realtime API endpoint.
+   */
   x2_1_fix = "x2-1-fix",
 
   /**

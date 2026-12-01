@@ -67,7 +67,9 @@ Use `updateUplinkVideoFormat` after creating the local camera stream, including 
 generation, to change upstream encoding without reconnecting or restarting the task.
 
 Dimensions are rounded down to multiples of four, preserving the exact aspect ratio
-when possible. The local track's `videoFormat` reflects the aligned dimensions.
+when possible. The local track's `videoFormat` reflects the aligned target format.
+If Agora rejects the encoder parameters, XmaxSDK logs a warning and can still record
+the target format. Check transmission statistics to verify the actual uplink format.
 
 ```javascript
 await realtime.updateUplinkVideoFormat(new RealtimeVideoFormat({

@@ -1187,13 +1187,9 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
   }
 
   /**
-   * Applies a complete uplink format and updates track metadata without changing generation dimensions
-   * or lifecycle. Dimensions align downward to four pixels, preferring the exact aspect ratio; the
-   * result becomes the new L1 baseline. Shared configuration admission excludes conflicting lifecycle
-   * work.
+   * Requests a complete uplink format and records the aligned target as track metadata and the L1 baseline.
    *
-   * @throws Rejects without local media, for invalid settings, conflicting operations, or encoder-update
-   * failure.
+   * @see XmaxRealtimeManaging.updateUplinkVideoFormat
    */
   async updateUplinkVideoFormat(
     videoFormat: RealtimeVideoFormat

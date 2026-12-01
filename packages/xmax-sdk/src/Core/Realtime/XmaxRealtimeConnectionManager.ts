@@ -521,7 +521,9 @@ export class XmaxRealtimeConnectionManager {
   /**
    * Attempts all connection cleanup, closing the server session even if leaving the room fails.
    */
-  async disconnect(releaseLocalPublication?: () => Promise<void>): Promise<string | undefined> {
+  async disconnect(
+    releaseLocalPublication?: () => Promise<void>
+  ): Promise<string | undefined> {
     const sessionID = this.activeSession?.id;
 
     this.stopHeartbeat();

@@ -48,7 +48,7 @@ export class EncodingController implements EncodingControlling {
   private readonly rtcManager: RtcManaging;
 
   /**
-   * The last encoding settings successfully applied to RTC.
+   * The target settings recorded after a successful RTC call, including an Agora fallback.
    */
   private lastAppliedConfiguration?: VideoEncodingConfiguration;
 
@@ -109,7 +109,7 @@ export class EncodingController implements EncodingControlling {
   }
 
   /**
-   * Replaces only frame rate while retaining the last successful dimensions, resolved bitrate range, and
+   * Replaces only the target frame rate while retaining the recorded dimensions, resolved bitrate range, and
    * preference.
    */
   async updateFrameRate(

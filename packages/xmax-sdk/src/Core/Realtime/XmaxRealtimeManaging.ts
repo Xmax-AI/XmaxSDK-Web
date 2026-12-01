@@ -357,29 +357,33 @@ export interface XmaxRealtimeManaging {
   stopExternalVideoStream(): Promise<void>;
 
   /**
-   * Updates local uplink encoding immediately without reconnecting or restarting generation.
+   * Requests a local uplink encoding format without reconnecting or restarting generation.
    *
-   * Supply a complete format; omitted bitrate and encoding preferences use RealtimeVideoFormat defaults.
-   * Dimensions align downward to four pixels, preferring the exact aspect ratio; other supplied settings
-   * are retained. The local track records the aligned format for reconnection, while generation
-   * continues using the original media format. Actual transmission depends on device, browser, and
-   * network conditions; verify it through statistics. The applied format becomes the new adaptive L1
-   * baseline. Agora scales dimensions and frame rate; TRTC adjusts frame rate only.
+   * Supply a complete format. Omitted bitrate and encoding preferences use RealtimeVideoFormat defaults.
+   * The SDK aligns dimensions down to multiples of four pixels, preserving the exact aspect ratio when
+   * possible. It records the aligned target format for reconnection and uses it as the new adaptive L1
+   * baseline. Generation continues using the original media format.
+   *
+   * If Agora rejects the encoder parameters, XmaxSDK logs a warning and continues the update. Use
+   * transmission statistics to verify the actual uplink format.
    *
    * @param videoFormat - The complete uplink dimensions, frame rate, and encoding configuration.
    * @throws Rejects without a local source, during conflicting operations, for invalid settings, or when
-   * the RTC update fails.
+   * the RTC adapter propagates an update error.
    */
   updateUplinkVideoFormat(
     videoFormat: RealtimeVideoFormat
   ): Promise<void>;
 
   /**
-   * Updates uplink frame rate after connection, preserving the applied dimensions, bitrate bounds, and
-   * encoding preference. The updated track format persists across reconnection without changing
+   * Requests a new uplink frame rate after connection, preserving the target dimensions, bitrate bounds,
+   * and encoding preference. The updated track format persists across reconnection without changing
    * generation or output dimensions. Manual updates reset quality samples and establish a new adaptive
-   * L1 baseline. This experimental operation resubmits the complete encoder configuration; RTC
-   * adaptation state may change. Verify actual results through statistics.
+   * L1 baseline.
+   *
+   * This experimental operation resubmits the complete encoder configuration and may change RTC
+   * adaptation state. The Agora fallback described in {@link XmaxRealtimeManaging.updateUplinkVideoFormat}
+   * also applies here. Verify the actual frame rate through transmission statistics.
    */
   updateUplinkFrameRate(
     fps: number

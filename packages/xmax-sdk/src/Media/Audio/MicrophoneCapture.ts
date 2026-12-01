@@ -10,8 +10,13 @@
 
 import { captureDeviceTrack } from "../CaptureDeviceTrack";
 
-/** Opens the selected or default microphone with browser audio processing enabled. */
-export function captureMicrophone(signal: AbortSignal, deviceId?: string): Promise<MediaStreamTrack> {
+/**
+ * Opens the selected or default microphone with browser audio processing enabled.
+ */
+export function captureMicrophone(
+  signal: AbortSignal,
+  deviceId?: string
+): Promise<MediaStreamTrack> {
   return captureDeviceTrack("audio", {
     echoCancellation: true,
     autoGainControl: true,

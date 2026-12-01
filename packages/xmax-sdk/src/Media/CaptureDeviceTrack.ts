@@ -10,7 +10,9 @@
 
 import { XmaxError, XmaxErrorCode } from "../Foundation/Errors/XmaxError";
 
-/** Opens one browser input and releases tracks returned after the operation was cancelled. */
+/**
+ * Opens one browser input and releases tracks returned after the operation was cancelled.
+ */
 export async function captureDeviceTrack(
   kind: "video" | "audio",
   constraints: MediaTrackConstraints | true,

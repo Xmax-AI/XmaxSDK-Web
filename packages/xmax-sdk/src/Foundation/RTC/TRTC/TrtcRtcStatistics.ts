@@ -14,10 +14,14 @@ import { networkQualityLevel } from "../RtcQualityConverter";
 import { RtcStatsLogger } from "../RtcStatsLogger";
 import type { UplinkVideoStatistics, DownlinkVideoStatistics } from "../VideoStatistics";
 
-/** Converts TRTC event payloads to SDK statistics and reports them to listeners and logs. */
+/**
+ * Converts TRTC event payloads to SDK statistics and reports them to listeners and logs.
+ */
 export class TrtcRtcStatistics {
 
-  /** Reports connection and main-stream video statistics from a TRTC statistics event. */
+  /**
+   * Reports connection and main-stream video statistics from a TRTC statistics event.
+   */
   static collect(
     stats: TRTCStatistics,
     listener?: RtcEventListener
@@ -104,7 +108,9 @@ export class TrtcRtcStatistics {
     }
   }
 
-  /** Reports network ratings and logs the vendor's directional network measurements. */
+  /**
+   * Reports network ratings and logs the vendor's directional network measurements.
+   */
   static network(
     stats: NetworkQuality,
     listener?: RtcEventListener
@@ -123,7 +129,9 @@ export class TrtcRtcStatistics {
     listener?.onNetworkStatistics?.(quality);
   }
 
-  /** Filters missing, nonfinite, or out-of-range statistics. */
+  /**
+   * Filters missing, nonfinite, or out-of-range statistics.
+   */
   private static valid(
     value: number | undefined,
     minimum: number

@@ -19,11 +19,24 @@ import type { VideoEncodingConfiguration } from "./VideoEncodingConfiguration";
  */
 export type RtcRoomMessageDelivery = "ordered" | "latest" | "barrier" | "concurrent";
 
-/** Tracks owned by the media source and supplied to an RTC adapter for publication. */
+/**
+ * Tracks owned by the media source and supplied to an RTC adapter for publication.
+ */
 export interface RtcLocalMediaTracks {
+
+  /**
+   * The source video track to publish.
+   */
   videoTrack: MediaStreamTrack;
+
+  /**
+   * The source audio track to publish alongside the video.
+   */
   audioTrack?: MediaStreamTrack;
-  /** Identifies camera media for provider-specific audio profiles and video track replacement. */
+
+  /**
+   * Identifies camera media for provider-specific audio profiles and video track replacement.
+   */
   source?: "camera";
 }
 
@@ -52,15 +65,25 @@ export interface RtcManaging {
    * Prepares clones of the supplied tracks without publishing. The adapter releases the clones
    * on destruction. Audio is optional and comes from the supplied track.
    */
-  setExternalMediaTracks(tracks: RtcLocalMediaTracks): Promise<void>;
+  setExternalMediaTracks(
+    tracks: RtcLocalMediaTracks
+  ): Promise<void>;
 
-  /** Replaces the published SDK camera track, retaining the current room and encoding configuration. */
-  replaceCameraVideoTrack(track: MediaStreamTrack): Promise<void>;
+  /**
+   * Replaces the published SDK camera track, retaining the current room and encoding configuration.
+   */
+  replaceCameraVideoTrack(
+    track: MediaStreamTrack
+  ): Promise<void>;
 
   /**
    * Configures uplink video encoding on the provider's local track.
    *
-   * @throws Rejects if no video track is prepared or encoding configuration fails.
+   * Agora logs a warning if it cannot apply the encoder parameters and continues updating the
+   * optimization preference.
+   *
+   * @throws Rejects if the adapter is uninitialized, no video track is prepared, or the adapter
+   * propagates a configuration failure.
    */
   configureVideoEncoding(
     configuration: VideoEncodingConfiguration,

@@ -346,8 +346,12 @@ export class VeRtcManager implements RtcManaging {
     }
   }
 
-  /** Changes the video track on the existing external main stream. */
-  async replaceCameraVideoTrack(track: MediaStreamTrack): Promise<void> {
+  /**
+   * Changes the video track on the existing external main stream.
+   */
+  async replaceCameraVideoTrack(
+    track: MediaStreamTrack
+  ): Promise<void> {
     const engine = this.requireEngine();
     const previous = this.externalVideo;
     if (!previous) {

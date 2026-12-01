@@ -18,19 +18,34 @@ import type { RealtimeCamera } from "../../Service/Realtime/RealtimeCamera";
 import type { RealtimeVideoFormat } from "../../Service/Realtime/RealtimeVideoFormat";
 import { captureDeviceTrack } from "../CaptureDeviceTrack";
 
+/**
+ * The optional browser camera capture settings, independent of the processed output format.
+ */
 type CaptureFormat = CreateLocalCameraStreamOptions["captureFormat"];
 
-/** The time allowed to identify the system default before using the unknown-facing behavior. */
+/**
+ * The time allowed to identify the system default before using the unknown-facing behavior.
+ */
 const DEFAULT_CAMERA_LOOKUP_TIMEOUT_MS = 1_000;
 
-/** Bounds the wait for a frame in the requested orientation after trying alternate dimensions. */
+/**
+ * Bounds the wait for a frame in the requested orientation after trying alternate dimensions.
+ */
 const CAPTURE_ORIENTATION_RETRY_TIMEOUT_MS = 1_000;
 
-/** Owns a browser camera track and its shared output after any crop, rotation, and mirroring. */
+/**
+ * Owns a browser camera track and its shared output after any crop, rotation, and mirroring.
+ */
 export class CameraCapture {
 
+  /**
+   * The owned processor and output track reused across format updates.
+   */
   private processed?: { processor: CameraRotationProcessor; track: MediaStreamTrack };
 
+  /**
+   * Creates a capture that owns the supplied camera track.
+   */
   private constructor(
     private readonly source: MediaStreamTrack,
     readonly position: CameraPosition | undefined,
@@ -40,7 +55,9 @@ export class CameraCapture {
     private readonly onError: XmaxErrorListener,
   ) { }
 
-  /** Opens the requested camera and prepares the track shared by preview and RTC. */
+  /**
+   * Opens the requested camera and prepares the track shared by preview and RTC.
+   */
   static async open(
     format: RealtimeVideoFormat,
     captureFormat: CaptureFormat,
@@ -96,7 +113,9 @@ export class CameraCapture {
     }, false);
   }
 
-  /** Checks the first video input in the browser's list of available devices after capture starts. */
+  /**
+   * Checks the first video input in the browser's list of available devices after capture starts.
+   */
   private static async isSystemDefaultCamera(
     deviceId: string,
     signal: AbortSignal
@@ -122,8 +141,15 @@ export class CameraCapture {
     }
   }
 
-  /** Updates the active device without reacquiring it. Keeps its old constraints if preparation fails. */
-  async updateFormat(format: RealtimeVideoFormat, signal: AbortSignal): Promise<MediaStreamTrack> {
+  /**
+   * Updates the active device without reacquiring it.
+   *
+   * If output preparation fails while the camera is live, attempts to restore its previous constraints.
+   */
+  async updateFormat(
+    format: RealtimeVideoFormat,
+    signal: AbortSignal
+  ): Promise<MediaStreamTrack> {
     const previous = this.source.getConstraints();
     const constraints = CameraCapture.constraints(format, this.rotation, this.captureFormat);
     await this.source.applyConstraints({
@@ -142,13 +168,23 @@ export class CameraCapture {
     }
   }
 
-  /** Releases the processed track and the physical camera. */
+  /**
+   * Releases the processed track and the physical camera.
+   */
   stop(): void {
     this.processed?.processor.stop();
     this.processed = undefined;
     this.source.stop();
   }
 
+  /**
+   * Returns the camera track directly when it meets the output requirements, or prepares a processed track.
+   *
+   * @param format - The target output dimensions and frame rate.
+   * @param constraints - The requested camera dimensions used to detect an orientation mismatch.
+   * @param signal - Cancels preparation of a new processed track.
+   * @param onOppositeOrientation - Handles an opposite first-frame orientation when no rotation is requested.
+   */
   private async output(
     format: RealtimeVideoFormat,
     constraints: ReturnType<typeof CameraCapture.constraints>,
@@ -215,7 +251,9 @@ export class CameraCapture {
     }
   }
 
-  /** Tries a transposed capture request and waits for the requested frame orientation. */
+  /**
+   * Tries a transposed capture request and waits for the requested frame orientation.
+   */
   private async retryCaptureOrientation(
     video: HTMLVideoElement,
     width: number,
@@ -257,6 +295,9 @@ export class CameraCapture {
     }
   }
 
+  /**
+   * Builds ideal browser capture constraints from explicit settings or the rotation-adjusted output format.
+   */
   private static constraints(
     format: RealtimeVideoFormat,
     rotation: CameraRotation,

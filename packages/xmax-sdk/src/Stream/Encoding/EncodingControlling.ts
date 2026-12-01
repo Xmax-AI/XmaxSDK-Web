@@ -16,17 +16,17 @@ import type { RealtimeVideoFormat } from "../../Service/Realtime/RealtimeVideoFo
 export interface EncodingControlling {
 
   /**
-   * Configures encoding from a video format.
+   * Requests encoding settings from a video format.
    *
-   * @throws Rejects for an invalid format or bitrate range, or RTC configuration failure.
+   * @throws Rejects for an invalid format or bitrate range, or if the RTC adapter rejects the update.
    */
   configure(
     videoFormat: RealtimeVideoFormat
   ): Promise<void>;
 
   /**
-   * Updates frame rate while retaining other resolved settings and returns the successfully applied
-   * complete format.
+   * Updates the target frame rate and returns the complete target format with the other resolved
+   * settings retained.
    */
   updateFrameRate(
     fps: number

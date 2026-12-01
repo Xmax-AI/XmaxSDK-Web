@@ -20,21 +20,39 @@ import { RealtimeMediaFrameDispatcher } from "../RealtimeMediaFrameDispatcher";
  */
 export class LocalMediaFrameController {
 
-  /** The video frame reader and bounded callback queue. */
+  /**
+   * The reader for frames from the bound camera track.
+   */
   private readonly video = new VideoTrackFrameSource();
+
+  /**
+   * The bounded delivery queue for observed audio and video frames.
+   */
   private readonly dispatcher = new RealtimeMediaFrameDispatcher();
 
-  /** The borrowed capture tracks, which may arrive after registration. */
+  /**
+   * The borrowed camera track, which may arrive after the listener is registered.
+   */
   private videoTrack?: MediaStreamTrack;
+
+  /**
+   * The borrowed microphone track, available when the connection enables audio capture.
+   */
   private audioTrack?: MediaStreamTrack;
 
-  /** The active audio reader and its cancellable setup. */
+  /**
+   * The active audio reader and its cancellable setup.
+   */
   private audio?: { source: AudioTrackFrameSource; setup: AbortController };
 
-  /** The current video binding shared by both kinds of frame. */
+  /**
+   * The current video binding shared by both kinds of frame.
+   */
   private streamID?: string;
 
-  /** Whether the app is observing capture. */
+  /**
+   * Whether the app is observing capture.
+   */
   private observing = false;
 
   /**

@@ -81,10 +81,16 @@ export interface CameraControlling {
     signal: AbortSignal
   ): Promise<RealtimeMediaStream>;
 
-  /** Prepares SDK-owned camera and microphone tracks for the connection. */
-  prepareForConnection(signal: AbortSignal): Promise<void>;
+  /**
+   * Prepares SDK-owned camera and microphone tracks for the connection.
+   */
+  prepareForConnection(
+    signal: AbortSignal
+  ): Promise<void>;
 
-  /** Releases RTC track clones and the microphone while retaining the camera preview. */
+  /**
+   * Releases RTC track clones and the microphone while retaining the camera preview.
+   */
   releaseConnectionMedia(): Promise<void>;
 
   /**
@@ -106,5 +112,7 @@ export interface CameraControlling {
    *
    * @throws Rejects without active capture or if switching fails.
    */
-  switchCamera(signal: AbortSignal): Promise<RealtimeMediaStream>;
+  switchCamera(
+    signal: AbortSignal
+  ): Promise<RealtimeMediaStream>;
 }

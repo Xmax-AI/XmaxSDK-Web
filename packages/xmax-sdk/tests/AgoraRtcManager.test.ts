@@ -192,6 +192,27 @@ describe("AgoraRtcManager", () => {
     expect(s.camera.setOptimizationMode).toHaveBeenLastCalledWith("detail");
     expect(s.camera.getRTCRtpTransceiver).not.toHaveBeenCalled();
   });
+
+  it("skips failed encoder configurations before and after publication without retrying", async () => {
+    const s = setup();
+    await s.manager.initialize();
+    const { video } = await attachCamera(s);
+    const warning = vi.spyOn(XmaxLogger.rtc, "warning");
+    s.camera.setEncoderConfiguration.mockRejectedValue(new Error("unsupported constraints"));
+    const config = { width: 1280, height: 720, frameRate: 30, minimumBitrate: 500, maximumBitrate: 2052,
+      encoderPreference: RtcVideoEncoderPreference.maintainFramerate };
+
+    await s.manager.configureVideoEncoding(config);
+    await s.manager.joinRoom(credentials);
+    await s.manager.publishLocalVideo();
+    await s.manager.configureVideoEncoding({ ...config, frameRate: 24 });
+
+    expect(s.client.publish.mock.calls).toEqual([[video]]);
+    expect(s.camera.setEncoderConfiguration).toHaveBeenCalledTimes(2);
+    expect(s.camera.setOptimizationMode.mock.calls).toEqual([["motion"]]);
+    expect(warning).toHaveBeenCalledTimes(2);
+  });
+
   it("republishes the configured Agora camera track after an expired-token rejoin", async () => {
     const s = setup();
     await s.manager.initialize();
@@ -270,7 +291,7 @@ describe("AgoraRtcManager", () => {
     await s.manager.joinRoom(credentials);
     await s.manager.publishLocalVideo();
     track.setEncoderConfiguration.mockRejectedValueOnce(new Error("update failed"));
-    await expect(s.manager.configureVideoEncoding({ ...config, frameRate: 20 })).rejects.toMatchObject({ code: XmaxErrorCode.rtcError });
+    await s.manager.configureVideoEncoding({ ...config, frameRate: 20 });
     const warn = vi.spyOn(XmaxLogger.rtc, "warning");
     if (reapplyRejects) {
       track.setEncoderConfiguration.mockRejectedValueOnce(new Error("reapply failed"));

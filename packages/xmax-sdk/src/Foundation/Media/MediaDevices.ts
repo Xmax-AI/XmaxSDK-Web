@@ -8,7 +8,9 @@
 //  Copyright (c) 2026 XMAX.AI PTE. LTD.
 //
 
-/** Lists the inputs of the requested kind that the browser exposes to this page. */
+/**
+ * Lists the inputs of the requested kind that the browser exposes to this page.
+ */
 async function listInputDevices(
   kind: "videoinput" | "audioinput"
 ): Promise<MediaDeviceInfo[]> {
@@ -24,7 +26,9 @@ async function listInputDevices(
   }
 }
 
-/** Queries local media devices without requesting permission or starting capture. */
+/**
+ * Queries local media devices without requesting permission or starting capture.
+ */
 export const MediaDevices = Object.freeze({
 
   /**

@@ -317,7 +317,9 @@ export class CameraRotationProcessor {
    * Draws a centered crop with rotation and horizontal mirroring in the output orientation.
    * Reports the geometry on the first successful draw for each camera source.
    */
-  private draw(onGeometry?: (geometry: CameraFrameGeometry) => void): boolean {
+  private draw(
+    onGeometry?: (geometry: CameraFrameGeometry) => void
+  ): boolean {
     const { videoWidth: width, videoHeight: height } = this.video;
     if (this.video.readyState < 2 || !width || !height) {
       return false;

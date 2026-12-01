@@ -136,15 +136,14 @@ export interface StreamControlling {
    *
    * Configure it before publishing local media.
    *
-   * @throws Rejects if the format or bitrate range is invalid, or RTC configuration fails.
+   * @throws Rejects if the format or bitrate range is invalid, or if the RTC adapter rejects the update.
    */
   updateUplinkVideoFormat(
     videoFormat: RealtimeVideoFormat
   ): Promise<void>;
 
   /**
-   * Updates only the uplink target frame rate, retaining the last successfully applied encoding
-   * configuration.
+   * Updates only the uplink target frame rate, retaining the other recorded encoding settings.
    */
   updateUplinkFrameRate(
     fps: number

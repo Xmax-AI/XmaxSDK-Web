@@ -121,21 +121,34 @@ interface RtcCustomMessageEvent {
   data: ArrayBuffer;
 }
 
+/**
+ * The TRTC runtime methods needed to create a client.
+ */
 type TrtcSdk = Pick<typeof TRTC, "create" | "setLogLevel">;
 
-/** Owns a TRTC client and adapts media publication, subscription, and room events. */
+/**
+ * Owns a TRTC client and adapts media publication, subscription, and room events.
+ */
 export class TrtcRtcManager implements RtcManaging {
 
-  /** Lazily loads the TRTC runtime. */
+  /**
+   * Lazily loads the TRTC runtime.
+   */
   private readonly loadSDK: () => Promise<TrtcSdk>;
 
-  /** The client owned by this adapter. */
+  /**
+   * The client owned by this adapter.
+   */
   private engine?: TRTC;
 
-  /** Shares initialization within this adapter and invalidates it on destroy. */
+  /**
+   * Shares initialization within this adapter and invalidates it on destroy.
+   */
   private initialization?: Promise<void>;
 
-  /** Invalidates obsolete initialization after destruction. */
+  /**
+   * Invalidates obsolete initialization after destruction.
+   */
   private lifecycle = 0;
 
   /**
@@ -153,7 +166,9 @@ export class TrtcRtcManager implements RtcManaging {
    */
   private isInRoom = false;
 
-  /** Lets teardown finish an in-flight room transition before destroying its client. */
+  /**
+   * Lets teardown finish an in-flight room transition before destroying its client.
+   */
   private roomOperation?: { kind: "join" | "leave"; promise: Promise<void> };
 
   /**
@@ -204,7 +219,14 @@ export class TrtcRtcManager implements RtcManaging {
     }
   }
 
-  private async performInitialize(version: number): Promise<void> {
+  /**
+   * Creates the client and registers its events if the adapter has not been destroyed during loading.
+   *
+   * @param version - The adapter lifecycle revision captured before loading the runtime.
+   */
+  private async performInitialize(
+    version: number
+  ): Promise<void> {
     const sdk = await this.loadSDK();
     if (version !== this.lifecycle) {
       throw new XmaxError(XmaxErrorCode.cancelled, "TRTC initialization was cancelled");
@@ -346,8 +368,12 @@ export class TrtcRtcManager implements RtcManaging {
     }
   }
 
-  /** Changes the video track on an existing custom-video publication. */
-  async replaceCameraVideoTrack(track: MediaStreamTrack): Promise<void> {
+  /**
+   * Changes the video track on an existing custom-video publication.
+   */
+  async replaceCameraVideoTrack(
+    track: MediaStreamTrack
+  ): Promise<void> {
     const engine = this.requireEngine();
     const previous = this.externalVideo;
     if (!previous) {
@@ -456,7 +482,12 @@ export class TrtcRtcManager implements RtcManaging {
     }
   }
 
-  private async exitEngineRoom(engine: TRTC): Promise<void> {
+  /**
+   * Leaves the room on the supplied client and logs any failure so teardown can continue.
+   */
+  private async exitEngineRoom(
+    engine: TRTC
+  ): Promise<void> {
     try {
       await engine.exitRoom();
     } catch (error) {

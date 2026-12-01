@@ -191,14 +191,20 @@ export class MediaController implements MediaControlling {
     return this.camera.updateVideoFormat(videoFormat, signal);
   }
 
-  /** Starts microphone capture if enabled and gives RTC the camera tracks for publication. */
-  async prepareCameraForConnection(signal: AbortSignal): Promise<void> {
+  /**
+   * Starts microphone capture if enabled and gives RTC the camera tracks for publication.
+   */
+  async prepareCameraForConnection(
+    signal: AbortSignal
+  ): Promise<void> {
     if (this.source === "camera") {
       await this.camera.prepareForConnection(signal);
     }
   }
 
-  /** Releases connection-owned capture resources while retaining the preview. */
+  /**
+   * Releases connection-owned capture resources while retaining the preview.
+   */
   releaseCameraConnectionMedia(): Promise<void> {
     return this.camera.releaseConnectionMedia();
   }
@@ -314,7 +320,9 @@ export class MediaController implements MediaControlling {
   /**
    * Switches camera capture; external devices remain controlled by your app.
    */
-  switchCamera(signal: AbortSignal) {
+  switchCamera(
+    signal: AbortSignal
+  ) {
     if (this.externalFrames.isActive || this.external.currentTrack) {
       throw new XmaxError(
         XmaxErrorCode.invalidConfiguration,

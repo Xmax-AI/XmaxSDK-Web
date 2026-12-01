@@ -400,7 +400,7 @@ export class StreamController implements StreamControlling {
   /**
    * Applies the uplink video format, bitrate range, and encoding policy.
    *
-   * @throws Rejects if the format or bitrate range is invalid, or RTC configuration fails.
+   * @throws Rejects if the format or bitrate range is invalid, or if the RTC adapter rejects the update.
    */
   async updateUplinkVideoFormat(
     videoFormat: RealtimeVideoFormat

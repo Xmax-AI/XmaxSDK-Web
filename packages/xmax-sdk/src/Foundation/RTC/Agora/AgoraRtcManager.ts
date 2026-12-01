@@ -148,7 +148,9 @@ export class AgoraRtcManager implements RtcManaging {
    */
   private externalVideo?: ILocalVideoTrack;
 
-  /** Whether the external video is owned by the SDK camera controller. */
+  /**
+   * Whether the external video is owned by the SDK camera controller.
+   */
   private externalCamera = false;
 
   /**
@@ -428,8 +430,12 @@ export class AgoraRtcManager implements RtcManaging {
     }
   }
 
-  /** Replaces SDK camera input on the existing Agora track and reapplies its encoder profile. */
-  async replaceCameraVideoTrack(track: MediaStreamTrack): Promise<void> {
+  /**
+   * Replaces SDK camera input on the existing Agora track and reapplies its encoder profile.
+   */
+  async replaceCameraVideoTrack(
+    track: MediaStreamTrack
+  ): Promise<void> {
     const camera = this.externalCamera ? this.externalVideo : undefined;
     if (!camera) {
       throw new XmaxError(XmaxErrorCode.invalidConfiguration, "SDK camera is not prepared for publication");
@@ -460,7 +466,13 @@ export class AgoraRtcManager implements RtcManaging {
   }
 
   /**
-   * Applies the encoder configuration to the Agora track used for publication.
+   * Updates the encoder parameters and optimization preference on the Agora publication track.
+   *
+   * Logs rejected encoder parameters and still updates the optimization preference. Only parameters
+   * accepted by Agora are saved for camera track replacement.
+   *
+   * @throws Rejects without an initialized client or prepared video track, if the binding becomes
+   * obsolete, or if updating the optimization preference fails.
    */
   async configureVideoEncoding(
     config: VideoEncodingConfiguration
@@ -484,8 +496,19 @@ export class AgoraRtcManager implements RtcManaging {
     };
     await this.run(() => this.queueVideoUpdate(async () => {
       ensureActive();
-      await video.setEncoderConfiguration(encoding);
+
+      let encodingApplied: boolean;
+      try {
+        await video.setEncoderConfiguration(encoding);
+        encodingApplied = true;
+      } catch {
+        encodingApplied = false;
+      }
       ensureActive();
+      if (!encodingApplied) {
+        XmaxLogger.rtc.warning(() => "Agora 编码配置失败，已跳过 (Agora Encoder Configuration Skipped)");
+      }
+
       if (this.appliedOptimizationModes.get(video) !== config.encoderPreference) {
         await video.setOptimizationMode(
           config.encoderPreference === RtcVideoEncoderPreference.maintainFramerate ? "motion" : "detail"
@@ -496,7 +519,8 @@ export class AgoraRtcManager implements RtcManaging {
           config.encoderPreference
         );
       }
-      if (this.externalCamera) {
+
+      if (encodingApplied && this.externalCamera) {
         this.externalCameraEncoding = encoding;
       }
     }));
