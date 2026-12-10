@@ -116,7 +116,8 @@ button:disabled,
 }
 
 .keyButton,
-.rtcModelSelect {
+.rtcModelSelect,
+.environmentPicker {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -171,6 +172,35 @@ button:disabled,
   pointer-events: none;
 }
 
+.environmentPicker {
+  flex-shrink: 0;
+  width: auto;
+  gap: 2px;
+  padding: 2px;
+}
+
+.environmentPicker > button {
+  align-self: stretch;
+  padding: 0 10px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.environmentPicker > button:not(:disabled):hover,
+.environmentPicker > button[aria-pressed="true"] {
+  background: #eef1ff;
+  color: var(--accent);
+}
+
+.environmentPicker > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .keyButton.filled {
   width: auto;
   max-width: 320px;
@@ -193,7 +223,8 @@ button:disabled,
 }
 
 .keyButton:not(:disabled):hover,
-.rtcModelSelect:not(:disabled):hover {
+.rtcModelSelect:not(:disabled):hover,
+.environmentPicker:has(> button:not(:disabled)):hover {
   border-color: #c9ced6;
   box-shadow:
     0 2px 4px rgba(16, 24, 40, 0.1),
@@ -409,11 +440,6 @@ button:disabled,
   padding: 0 11px;
   font-size: 13px;
   pointer-events: none;
-}
-
-.heroCaptureResolutionPicker .heroInputButton {
-  height: 30px;
-  font-size: 12px;
 }
 
 .heroInputText {
@@ -1732,8 +1758,7 @@ button:disabled,
   }
 
   .heroActions .largeScreenToggle,
-  .heroDisplayPicker,
-  .heroCaptureResolutionPicker .heroInputButton {
+  .heroDisplayPicker {
     height: 28px;
   }
 

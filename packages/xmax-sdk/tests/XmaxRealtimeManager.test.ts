@@ -522,21 +522,6 @@ describe("XmaxRealtimeManager camera formats", () => {
     await s.manager.close();
   });
 
-  it("forwards a capture format independently of the selected model preset", async () => {
-    const s = makeManager();
-    const create = vi.spyOn(s.camera, "createLocalCameraStream");
-    const captureFormat = { width: 3840, height: 2160 };
-    await s.manager.createLocalCameraStream({
-      videoFormat: RealtimeCameraFormat.resolution1920x1080,
-      captureFormat,
-    });
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({
-      videoFormat: expect.objectContaining({ width: 1920, height: 1080 }),
-      captureFormat,
-    }), expect.any(AbortSignal));
-    await s.manager.close();
-  });
-
   it("rejects legacy preset and position fields from JavaScript", async () => {
     type Options = Parameters<XmaxRealtimeManager["createLocalCameraStream"]>[0];
     const common = { camera: RealtimeCamera.position(CameraPosition.front), microphone: RealtimeMicrophone.disabled };
@@ -2815,7 +2800,7 @@ describe("XmaxRealtimeManager first generation heartbeat", () => {
       });
       const localStream = makeLocalStream(camera);
       const remote = await manager.connect(localStream);
-      expect(api.post).toHaveBeenCalledWith("/session", { model: "test-trtc" });
+      expect(api.post).toHaveBeenCalledWith("/session", { model: "test-trtc", provider: RtcProvider.trtc });
       expect(api.put).not.toHaveBeenCalled();
       now = 5_000;
       const pending = manager.startGeneration({ localStream, context: testContext });

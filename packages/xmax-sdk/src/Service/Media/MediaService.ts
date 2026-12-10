@@ -54,9 +54,8 @@ export class MediaService implements MediaServicing {
     source: "camera" | "image" | "video" | "external"
   ): ModelSize {
     this.validateIntegralSize(sourceMediaSize);
-    const buckets = resolutionBuckets(this.model);
-    if (source === "camera" && buckets.length > 0) {
-      this.resolveModelInputSize(sourceMediaSize);
+    if (source === "camera") {
+      this.validateFixedInputSize(sourceMediaSize);
     }
 
     const pixels = sourceMediaSize.width * sourceMediaSize.height;
@@ -142,21 +141,7 @@ export class MediaService implements MediaServicing {
   resolveModelInputSize(
     size: ModelSize
   ): ModelSize {
-    const buckets = resolutionBuckets(this.model);
-    if (buckets.length > 0) {
-      const matched = buckets.some(
-        (bucket) => bucket.width === size.width && bucket.height === size.height,
-      );
-      if (!matched) {
-        const supportedSizes = buckets
-          .map((bucket) => `${bucket.width}×${bucket.height}`)
-          .join(", ");
-        throw new XmaxError(
-          XmaxErrorCode.invalidConfiguration,
-          `Model ${this.model} does not support input resolution ` +
-          `${size.width}×${size.height}. Supported resolutions: ${supportedSizes}`,
-        );
-      }
+    if (this.validateFixedInputSize(size)) {
       return {
         width: size.width,
         height: size.height
@@ -206,6 +191,30 @@ export class MediaService implements MediaServicing {
       validated.width * scale,
       validated.height * scale,
     );
+  }
+
+  /**
+   * Requires an exact match when the model defines fixed resolutions.
+   *
+   * @returns Whether the model uses fixed resolutions.
+   */
+  private validateFixedInputSize(
+    size: ModelSize
+  ): boolean {
+    const buckets = resolutionBuckets(this.model);
+    if (buckets.length === 0) {
+      return false;
+    }
+
+    if (!buckets.some(bucket => bucket.width === size.width && bucket.height === size.height)) {
+      const supportedSizes = buckets.map(bucket => `${bucket.width}×${bucket.height}`).join(", ");
+      throw new XmaxError(
+        XmaxErrorCode.invalidConfiguration,
+        `Model ${this.model} does not support input resolution ` +
+        `${size.width}×${size.height}. Supported resolutions: ${supportedSizes}`,
+      );
+    }
+    return true;
   }
 
   /**

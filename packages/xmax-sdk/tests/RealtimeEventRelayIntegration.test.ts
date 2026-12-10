@@ -16,7 +16,7 @@ import { RealtimeVideoTrack } from "../src/Service/Realtime/RealtimeVideoTrack";
 
 vi.mock("../src/Foundation/RTC/RtcFactory", () => ({ createRtcManager: vi.fn() }));
 
-function setup(environment: XmaxEnvironment, provider = RtcProvider.agora, model: RealtimeModelName = RealtimeModel.x2_1) {
+function setup(environment: XmaxEnvironment, provider?: RtcProvider, model: RealtimeModelName = RealtimeModel.x2_1) {
   let events: RtcEventListener | undefined;
   const rtc = {
     isInitialized: true,
@@ -79,37 +79,36 @@ afterEach(() => {
 
 describe("HTTP event relay assembly", () => {
   it.each([
-    [XmaxEnvironment.china, RtcProvider.agora],
-    [XmaxEnvironment.china, RtcProvider.trtc],
-    [XmaxEnvironment.china, RtcProvider.vertc],
-    [XmaxEnvironment.global, RtcProvider.agora],
-  ] as const)("routes X2.1 Fix session requests to development with the selected provider for %s / %s", async (environment, provider) => {
-    const s = setup(environment, provider, RealtimeModel.x2_1_fix);
+    [XmaxEnvironment.china, RealtimeModel.x2_2, RtcProvider.agora],
+    [XmaxEnvironment.china, RealtimeModel.x2_2_flash, RtcProvider.trtc],
+    [XmaxEnvironment.global, RealtimeModel.x2_2, RtcProvider.vertc],
+    [XmaxEnvironment.global, RealtimeModel.x2_2_flash, RtcProvider.agora],
+  ] as const)("creates sessions in %s for %s with the selected provider %s", async (environment, model, provider) => {
+    const s = setup(environment, provider, model);
+    const origin = environment === XmaxEnvironment.china ? "https://cloud.xmax.22duck.cn" : "https://api.xmax.ai";
     try {
       await s.connect();
-      expect(JSON.parse(s.fetch.mock.calls[0]![1].body as string)).toEqual({ model: "x2-1-fix", provider });
-      await s.change();
-      await vi.advanceTimersByTimeAsync(6000);
-      const relay = JSON.parse(s.relays()[0]![1].body as string);
-      expect(relay).toMatchObject({ sessionId: "session-1", modelId: "model-instance-1", data: { event: "change_condition" } });
-      expect(s.rtc.sendRoomMessage.mock.calls.map(([message]) => JSON.parse(message))).toEqual(
-        Array.from({ length: 6 }, () => relay.data),
-      );
+      expect(createRtcManager).toHaveBeenCalledWith(provider, environment);
+      expect(JSON.parse(s.fetch.mock.calls[0]![1].body as string)).toEqual({ model, provider });
       s.components.connectionManager.startHeartbeat("session-1");
       await vi.advanceTimersByTimeAsync(0);
     } finally {
       await s.components.connectionManager.disconnect();
     }
     expect(s.fetch.mock.calls.map(([url, init]) => [init.method, url])).toEqual([
-      ["POST", "https://dev.22duck.cn/open/api/v1/session"],
-      ["POST", "https://dev.22duck.cn/open/api/v1/client-event/relay"],
-      ["PUT", "https://dev.22duck.cn/open/api/v1/session/session-1/heartbeat"],
-      ["DELETE", "https://dev.22duck.cn/open/api/v1/session/session-1"],
+      ["POST", `${origin}/open/api/v1/session`],
+      ["PUT", `${origin}/open/api/v1/session/session-1/heartbeat`],
+      ["DELETE", `${origin}/open/api/v1/session/session-1`],
     ]);
   });
 
-  it.each([XmaxEnvironment.china, XmaxEnvironment.global])("uses RTC and the %s HTTP endpoint for X2.1 controls", async environment => {
-    const s = setup(environment);
+  it.each([
+    [XmaxEnvironment.china, RealtimeModel.x2_1, undefined],
+    [XmaxEnvironment.global, RealtimeModel.x2_1, undefined],
+    [XmaxEnvironment.china, RealtimeModel.x2_2, RtcProvider.trtc],
+    [XmaxEnvironment.global, RealtimeModel.x2_2_flash, RtcProvider.vertc],
+  ] as const)("uses RTC and the %s HTTP endpoint for %s controls", async (environment, model, provider) => {
+    const s = setup(environment, provider, model);
     const origin = environment === XmaxEnvironment.china ? "https://cloud.xmax.22duck.cn" : "https://api.xmax.ai";
     try {
       expect(s.fetch).not.toHaveBeenCalled();
@@ -117,7 +116,7 @@ describe("HTTP event relay assembly", () => {
       await s.change();
       const [sessionURL, sessionRequest] = s.fetch.mock.calls[0]!;
       expect(sessionURL).toBe(`${origin}/open/api/v1/session`);
-      expect(JSON.parse(sessionRequest.body as string)).toEqual({ model: RealtimeModel.x2_1 });
+      expect(JSON.parse(sessionRequest.body as string)).toEqual(provider === undefined ? { model } : { model, provider });
       expect(s.relays()).toHaveLength(1);
       const [url, request] = s.relays()[0]!;
       expect(url).toBe(`${origin}/open/api/v1/client-event/relay`);

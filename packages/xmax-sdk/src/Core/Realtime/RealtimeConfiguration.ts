@@ -9,8 +9,13 @@
 //
 
 import { supportedRtcProviders, type RealtimeModelName } from "../../Service/Realtime/RealtimeModel";
-import { RtcProvider } from "../../Foundation/RTC/RtcProvider";
+import type { RtcProvider } from "../../Foundation/RTC/RtcProvider";
 import { XmaxError, XmaxErrorCode } from "../../Foundation/Errors/XmaxError";
+
+/**
+ * Configurations constructed with an explicit RTC provider.
+ */
+const explicitRtcSelections = new WeakSet<RealtimeConfiguration>();
 
 /**
  * The configuration used to create a realtime manager.
@@ -23,8 +28,7 @@ export class RealtimeConfiguration {
   readonly model: RealtimeModelName;
 
   /**
-   * The RTC provider, defaulting to the first provider supported by the model. It cannot change after
-   * creation.
+   * The RTC provider, defaulting to VeRTC for X2.0 and Agora for other models.
    */
   readonly provider: RtcProvider;
 
@@ -46,20 +50,26 @@ export class RealtimeConfiguration {
   ) {
     const providers = supportedRtcProviders(init.model);
     this.provider = init.provider ?? providers[0]!;
-    if (!Object.values(RtcProvider).includes(this.provider)) {
+    if (!providers.includes(this.provider)) {
       throw new XmaxError(
         XmaxErrorCode.invalidConfiguration,
         "Unsupported RTC provider"
       );
     }
-    if (!providers.includes(this.provider)) {
-      throw new XmaxError(
-        XmaxErrorCode.invalidConfiguration,
-        `Model ${init.model} does not support RTC provider ${this.provider}`,
-      );
+    if (init.provider != null) {
+      explicitRtcSelections.add(this);
     }
     this.model = init.model;
 
     this.isAdaptiveQualityEnabled = init.isAdaptiveQualityEnabled ?? true;
   }
+}
+
+/**
+ * Returns whether session creation should request the configured RTC provider.
+ */
+export function requestsRtcProvider(
+  configuration: RealtimeConfiguration
+): boolean {
+  return explicitRtcSelections.has(configuration);
 }

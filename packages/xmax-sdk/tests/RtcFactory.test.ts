@@ -10,36 +10,17 @@ import { RealtimeModel, supportedRtcProviders } from "../src/Service/Realtime/Re
 import { XmaxErrorCode } from "../src/Foundation/Errors/XmaxError";
 
 describe("RTC provider selection", () => {
-  const supported = [
-    [RealtimeModel.x2_0, RtcProvider.vertc],
-    [RealtimeModel.x2_1, RtcProvider.agora],
-  ] as const;
-
-  it.each(supported)("defines %s support and default as %s", (model, provider) => {
-    expect(supportedRtcProviders(model)).toEqual([provider]);
-    expect(Object.isFrozen(supportedRtcProviders(model))).toBe(true);
-    expect(new RealtimeConfiguration({ model }).provider).toBe(provider);
-    expect(new RealtimeConfiguration({ model, provider }).provider).toBe(provider);
-  });
-
-  it.each(supported)("rejects unsupported providers for %s before creating a manager", (model, supportedProvider) => {
-    for (const provider of Object.values(RtcProvider)) {
-      if (provider !== supportedProvider) {
-        expect(() => new RealtimeConfiguration({ model, provider })).toThrow("does not support RTC provider");
-      }
-    }
-  });
-
-  it.each([RealtimeModel.x2_1_fix, "future-model", "toString", "__proto__", "constructor"])("accepts configurable model %s with preview defaults and explicit provider overrides", (model) => {
+  it.each([...Object.values(RealtimeModel), "future-model", "toString", "__proto__", "constructor"])("accepts every RTC provider for %s", model => {
     const configuration = new RealtimeConfiguration({ model });
     expect(configuration.model).toBe(model);
-    expect(configuration.provider).toBe(RtcProvider.agora);
-    expect(Object.isFrozen(supportedRtcProviders(model))).toBe(true);
+    expect(configuration.provider).toBe(model === RealtimeModel.x2_0 ? RtcProvider.vertc : RtcProvider.agora);
+    const providers = supportedRtcProviders(model);
+    expect(Object.isFrozen(providers)).toBe(true);
+    expect(providers).toHaveLength(Object.values(RtcProvider).length);
     for (const provider of Object.values(RtcProvider)) {
-      expect(supportedRtcProviders(model)).toContain(provider);
+      expect(providers).toContain(provider);
       expect(new RealtimeConfiguration({ model, provider }).provider).toBe(provider);
     }
-    expect(() => new RealtimeConfiguration({ model, provider: "unknown" as RtcProvider })).toThrow("Unsupported RTC provider");
   });
 
   it.each(["", "   ", null, undefined, 123, {}])("rejects malformed model identifiers (%j)", (model) => {

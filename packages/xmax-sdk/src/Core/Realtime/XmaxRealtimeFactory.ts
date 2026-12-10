@@ -33,7 +33,7 @@ import type { StreamControlling } from "../../Stream/StreamControlling";
 import { QualityController } from "../../Stream/Quality/QualityController";
 import { QualityHistory } from "../../Stream/Quality/QualityHistory";
 import { XmaxEnvironment } from "../XmaxEnvironment";
-import type { RealtimeConfiguration } from "./RealtimeConfiguration";
+import { requestsRtcProvider, type RealtimeConfiguration } from "./RealtimeConfiguration";
 import { RealtimeTiming } from "../../Service/Realtime/RealtimeTiming";
 import { XmaxRealtimeConnectionManager } from "./XmaxRealtimeConnectionManager";
 import { XmaxRealtimeGenerationManager } from "./XmaxRealtimeGenerationManager";
@@ -268,13 +268,15 @@ export class XmaxRealtimeFactory {
         ? new RealtimeSessionService({
           apiService: dependencies.apiService,
           provider: options.provider,
+          requestProvider: requestsRtcProvider(options),
         })
         : undefined);
     let connectionManager: XmaxRealtimeConnectionManager;
     let lifecycleManager: XmaxRealtimeLifecycleManager;
     const eventRelayService = dependencies?.eventRelayService;
     const redundantSignalingEnabled = options.model === RealtimeModel.x2_1 ||
-      options.model === RealtimeModel.x2_1_fix;
+      options.model === RealtimeModel.x2_2 ||
+      options.model === RealtimeModel.x2_2_flash;
 
     const streamController = dependencies?.streamController ?? new StreamController({
       rtcManager,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   RealtimeModel, defaultCameraVideoFormat, defaultFrameRate, inputSizeAlignment,
-  maximumInputPixels, minimumInputPixels, modelBaseURL, modelDisplayName, resolutionBuckets,
+  maximumInputPixels, minimumInputPixels, modelDisplayName, resolutionBuckets,
   supportedRtcProviders, supportedVideoFormats,
 } from "../src/Service/Realtime/RealtimeModel";
 import { MediaService } from "../src/Service/Media/MediaService";
@@ -12,10 +12,9 @@ import { RtcProvider } from "../src/Foundation/RTC/RtcProvider";
 import { XmaxEnvironment, realtimeApiBaseURL, apiBaseURL } from "../src/Core/XmaxEnvironment";
 
 describe("custom realtime models", () => {
-  it.each(["future-model", "x2.1-trtc", "x2.1-debug", "x2.1-debug-other", "toString", "__proto__", "constructor"])("uses environment routing and preview media defaults without replacing the identifier %s", (model) => {
+  it.each(["future-model", "x2.1-trtc", "x2.1-debug", "x2.1-debug-other", "toString", "__proto__", "constructor"])("uses X2.1 media defaults without replacing the identifier %s", (model) => {
     const preview = RealtimeModel.x2_1;
     expect(modelDisplayName(model)).toBe(model);
-    expect(modelBaseURL(model)).toBeUndefined();
     expect(resolutionBuckets(model)).toEqual(resolutionBuckets(preview));
     expect(defaultCameraVideoFormat(model)).toEqual(defaultCameraVideoFormat(preview));
     expect(defaultFrameRate(model)).toBe(defaultFrameRate(preview));
@@ -34,13 +33,9 @@ describe("custom realtime models", () => {
     expect(new MediaService(model).model).toBe(model);
   });
 
-  it.each(["", "   "])("rejects an empty model name before resolving its endpoint: %j", model => {
-    expect(() => modelBaseURL(model)).toThrow("non-empty string");
-  });
-
   it("exposes the built-in models and defaults media rules to X2.1", () => {
     expect(Object.values(RealtimeModel)).toEqual([
-      "x2.0", "x2.1", "x2-1-fix", "x2.1-flash",
+      "x2.0", "x2.1", "x2.1-flash", "x2.2", "x2.2-flash",
     ]);
     expect(new XmaxClient(new XmaxConfiguration({ apiKey: "test-key" })).createMediaService())
       .toMatchObject({ model: RealtimeModel.x2_1 });
@@ -51,10 +46,12 @@ describe("realtime model capabilities", () => {
   it.each([
     [RealtimeModel.x2_0, "X2.0", RtcProvider.vertc, 832, 1472, 1280000],
     [RealtimeModel.x2_1, "X2.1", RtcProvider.agora, 1080, 1920, 2100000],
+    [RealtimeModel.x2_1_flash, "X2.1-Flash", RtcProvider.agora, 704, 1280, 960 * 960],
+    [RealtimeModel.x2_2, "X2.2", RtcProvider.agora, 1080, 1920, 2100000],
+    [RealtimeModel.x2_2_flash, "X2.2-Flash", RtcProvider.agora, 704, 1280, 960 * 960],
   ] as const)("uses the expected RTC and media defaults for %s", (model, displayName, provider, width, height, pixels) => {
     expect(modelDisplayName(model)).toBe(displayName);
-    expect(modelBaseURL(model)).toBeUndefined();
-    expect(supportedRtcProviders(model)).toEqual([provider]);
+    expect(supportedRtcProviders(model)[0]).toBe(provider);
     expect(new RealtimeConfiguration({ model })).toMatchObject({ model, provider });
     expect(defaultCameraVideoFormat(model)).toMatchObject({ width, height, fps: 30 });
     expect(defaultFrameRate(model)).toBe(30);
@@ -63,35 +60,21 @@ describe("realtime model capabilities", () => {
     expect(inputSizeAlignment(model)).toBe(32);
   });
 
-  it("supports five X2.1 formats and keeps X2.0 pixel-budget sizing", () => {
+  it("shares five standard formats between X2.1 and X2.2 and keeps X2.0 pixel-budget sizing", () => {
     expect(supportedVideoFormats(RealtimeModel.x2_1)).toMatchObject([
       { width: 1920, height: 1080, fps: 30 }, { width: 1080, height: 1920, fps: 30 },
       { width: 1408, height: 1408, fps: 30 }, { width: 1152, height: 1536, fps: 30 },
       { width: 1536, height: 1152, fps: 30 },
     ]);
+    expect(supportedVideoFormats(RealtimeModel.x2_2)).toEqual(supportedVideoFormats(RealtimeModel.x2_1));
     expect(supportedVideoFormats(RealtimeModel.x2_0)).toEqual([]);
     expect(resolutionBuckets(RealtimeModel.x2_0)).toEqual([]);
   });
 
-  it("uses X2.1 media rules for X2.1 Fix while preserving its model ID", () => {
-    const model = RealtimeModel.x2_1_fix;
-    expect(model).toBe("x2-1-fix");
-    expect(modelDisplayName(model)).toBe("X2.1 Fix");
-    expect(modelBaseURL(model)).toBe("https://dev.22duck.cn/open/api/v1");
-    expect(defaultCameraVideoFormat(model)).toEqual(defaultCameraVideoFormat(RealtimeModel.x2_1));
-    expect(supportedVideoFormats(model)).toEqual(supportedVideoFormats(RealtimeModel.x2_1));
-    expect(maximumInputPixels(model)).toBe(maximumInputPixels(RealtimeModel.x2_1));
-    const media = new MediaService(model);
-    for (const size of resolutionBuckets(RealtimeModel.x2_1)) {
-      expect(media.resolveMediaSize(size, "camera")).toEqual(size);
-    }
-    expect(() => media.resolveMediaSize({ width: 640, height: 360 }, "camera"))
-      .toThrow("does not support input resolution");
-    expect(new RealtimeConfiguration({ model })).toMatchObject({ model, provider: RtcProvider.agora });
-  });
-
-  it("uses the five Flash resolutions for camera capture and file generation", () => {
-    const model = RealtimeModel.x2_1_flash;
+  it.each([
+    RealtimeModel.x2_1_flash,
+    RealtimeModel.x2_2_flash,
+  ])("uses the five Flash resolutions for %s camera capture and file generation", (model) => {
     const media = new MediaService(model);
     const sizes = [
       { width: 704, height: 1280 },

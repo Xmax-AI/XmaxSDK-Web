@@ -1,17 +1,6 @@
 import { expect, it } from "vitest";
 import { RealtimeCameraFormat, RealtimeModel, cameraFormatSize } from "@xmaxai/web-sdk";
-import { captureResolutionOptions, resolveCameraConfiguration } from "../src/cameraConfiguration";
-
-it("offers common preferred sizes when camera capabilities are unavailable", () => {
-  expect(captureResolutionOptions().map(({ key }) => key)).toEqual(expect.arrayContaining([
-    "1280×720", "1080×1920", "3840×2160",
-  ]));
-});
-
-it("filters preferred sizes using both width and height limits", () => {
-  const sizes = captureResolutionOptions({ width: { min: 640, max: 1280 }, height: { min: 720, max: 1080 } });
-  expect(sizes).toEqual([{ width: 1280, height: 720, key: "1280×720" }]);
-});
+import { resolveCameraConfiguration } from "../src/cameraConfiguration";
 
 it.each(Object.values(RealtimeCameraFormat))("locks X2.0 desktop to 1472×832 regardless of %s", (preset) => {
   const config = resolveCameraConfiguration(RealtimeModel.x2_0, preset, false);
@@ -45,12 +34,18 @@ it.each(modelPresets)("preserves the X2.1 selection %s on both layouts", (preset
 });
 
 it.each(modelPresets)("switches camera preset %s to the matching Flash preset %s", (preset, flashPreset) => {
-  const flash = resolveCameraConfiguration(RealtimeModel.x2_1_flash, preset, false);
-  expect(flash.preset).toBe(flashPreset);
-  expect(flash.videoFormat).toMatchObject({ ...cameraFormatSize(flashPreset), fps: 30 });
-  expect(flash.presets).toHaveLength(5);
-  expect(flash.presets).toEqual(expect.arrayContaining(modelPresets.map(([, flash]) => flash)));
-  expect(resolveCameraConfiguration(RealtimeModel.x2_1, flashPreset, false).preset).toBe(preset);
+  const modelPairs = [
+    [RealtimeModel.x2_1, RealtimeModel.x2_1_flash],
+    [RealtimeModel.x2_2, RealtimeModel.x2_2_flash],
+  ];
+  for (const [standardModel, flashModel] of modelPairs) {
+    const flash = resolveCameraConfiguration(flashModel, preset, false);
+    expect(flash.preset).toBe(flashPreset);
+    expect(flash.videoFormat).toMatchObject({ ...cameraFormatSize(flashPreset), fps: 30 });
+    expect(flash.presets).toHaveLength(5);
+    expect(flash.presets).toEqual(expect.arrayContaining(modelPresets.map(([, flash]) => flash)));
+    expect(resolveCameraConfiguration(standardModel, flashPreset, false).preset).toBe(preset);
+  }
 });
 
 it("restores the chosen X2.1 ratio after selecting X2.0", () => {

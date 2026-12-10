@@ -42,27 +42,27 @@ export enum RealtimeCameraFormat {
   resolution1536x1152 = "1536x1152",
 
   /**
-   * A portrait 11:20 frame for X2.1 Flash.
+   * A portrait 11:20 frame for the Flash models.
    */
   resolution704x1280 = "704x1280",
 
   /**
-   * A landscape 20:11 frame for X2.1 Flash.
+   * A landscape 20:11 frame for the Flash models.
    */
   resolution1280x704 = "1280x704",
 
   /**
-   * A square frame for X2.1 Flash.
+   * A square frame for the Flash models.
    */
   resolution960x960 = "960x960",
 
   /**
-   * A landscape 4:3 frame for X2.1 Flash.
+   * A landscape 4:3 frame for the Flash models.
    */
   resolution1024x768 = "1024x768",
 
   /**
-   * A portrait 3:4 frame for X2.1 Flash.
+   * A portrait 3:4 frame for the Flash models.
    */
   resolution768x1024 = "768x1024",
 }

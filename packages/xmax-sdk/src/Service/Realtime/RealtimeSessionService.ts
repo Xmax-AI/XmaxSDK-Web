@@ -9,7 +9,7 @@
 //
 
 import { XmaxError, XmaxErrorCode } from "../../Foundation/Errors/XmaxError";
-import { RealtimeModel, type RealtimeModelName } from "./RealtimeModel";
+import type { RealtimeModelName } from "./RealtimeModel";
 import { RtcProvider } from "../../Foundation/RTC/RtcProvider";
 import type { ApiServicing } from "../Network/ApiServicing";
 import { RealtimeSession } from "./RealtimeSession";
@@ -127,6 +127,11 @@ export interface RealtimeSessionServiceOptions {
   provider?: RtcProvider;
 
   /**
+   * Whether session creation sends the configured RTC provider to the server.
+   */
+  requestProvider?: boolean;
+
+  /**
    * The heartbeat interval, in milliseconds; defaults to 10000.
    */
   heartbeatIntervalMs?: number;
@@ -156,6 +161,11 @@ export class RealtimeSessionService implements RealtimeSessionServicing {
    * The RTC provider determining join parameters and credential interpretation.
    */
   private readonly provider: RtcProvider;
+
+  /**
+   * Whether to send the configured RTC provider during session creation.
+   */
+  private readonly requestProvider: boolean;
 
   /**
    * The heartbeat interval, in milliseconds.
@@ -192,6 +202,7 @@ export class RealtimeSessionService implements RealtimeSessionServicing {
   ) {
     this.apiService = options.apiService;
     this.provider = options.provider ?? RtcProvider.trtc;
+    this.requestProvider = options.requestProvider ?? false;
     if (!Object.values(RtcProvider).includes(this.provider)) {
       throw new XmaxError(
         XmaxErrorCode.invalidConfiguration,
@@ -213,18 +224,18 @@ export class RealtimeSessionService implements RealtimeSessionServicing {
   async createSession(
     model: RealtimeModelName
   ): Promise<RealtimeSession> {
-    const requestedProvider = model === RealtimeModel.x2_1_fix ? this.provider : undefined;
+    const { provider, requestProvider } = this;
     const payload = await this.apiService.post<SessionPayload>(
       "/session",
-      requestedProvider === undefined ? { model } : { model, provider: requestedProvider }
+      requestProvider ? { model, provider } : { model }
     );
     try {
       const credentials = RealtimeSessionService.decodeConnectionPayload(payload.modelExtra);
       const returnedProvider = RealtimeSessionService.nonEmpty(credentials?.provider)?.toLowerCase();
-      if (requestedProvider !== undefined && returnedProvider !== undefined && returnedProvider !== requestedProvider) {
+      if (requestProvider && returnedProvider !== undefined && returnedProvider !== provider) {
         throw new XmaxError(
           XmaxErrorCode.sessionError,
-          `RTC provider mismatch: requested ${requestedProvider}, received ${returnedProvider}`,
+          `RTC provider mismatch: requested ${provider}, received ${returnedProvider}`,
         );
       }
       const session = this.makeSession(
@@ -235,7 +246,7 @@ export class RealtimeSessionService implements RealtimeSessionServicing {
       RealtimeSessionService.ensureSessionActive(session);
       this.credentials.set(
         session.id,
-        this.provider === RtcProvider.vertc
+        provider === RtcProvider.vertc
           ? {
             ...credentials,
             user_id: session.connection!.userID
@@ -515,7 +526,7 @@ export class RealtimeSessionService implements RealtimeSessionServicing {
     const privateMapKey = RealtimeSessionService.nonEmpty(
       payload.private_map_key_with_string_room_id,
     );
-    if (!roomID || !sdkAppID || !userID || !userSig || !privateMapKey) {
+    if (!userSig || !privateMapKey) {
       return undefined;
     }
 

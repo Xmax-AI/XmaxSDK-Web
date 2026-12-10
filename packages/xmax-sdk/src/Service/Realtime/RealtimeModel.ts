@@ -18,24 +18,35 @@ import { XmaxError, XmaxErrorCode } from "../../Foundation/Errors/XmaxError";
 export enum RealtimeModel {
 
   /**
-   * The X2.0 model using VeRTC.
+   * The X2.0 realtime generation model.
+   *
+   * @deprecated Use {@link RealtimeModel.x2_2} for new integrations.
    */
   x2_0 = "x2.0",
 
   /**
-   * The X2.1 model using Agora.
+   * The X2.1 realtime generation model.
+   *
+   * @deprecated X2.1 will be phased out. Use {@link RealtimeModel.x2_2} for new integrations.
    */
   x2_1 = "x2.1",
 
   /**
-   * The X2.1 Fix model, with X2.1 defaults and a dedicated realtime API endpoint.
-   */
-  x2_1_fix = "x2-1-fix",
-
-  /**
-   * The X2.1 Flash model, with Agora as its default RTC provider.
+   * The X2.1-Flash realtime generation model.
+   *
+   * @deprecated X2.1-Flash will be phased out. Use {@link RealtimeModel.x2_2_flash} for new integrations.
    */
   x2_1_flash = "x2.1-flash",
+
+  /**
+   * The X2.2 realtime generation model.
+   */
+  x2_2 = "x2.2",
+
+  /**
+   * The X2.2 Flash realtime generation model.
+   */
+  x2_2_flash = "x2.2-flash",
 }
 
 /**
@@ -59,12 +70,18 @@ function isKnownModel(
 }
 
 /**
- * Resolves local defaults without replacing the requested model ID or looking up inherited properties.
+ * Resolves the shared media defaults without replacing the requested model ID.
  */
 function modelDefaults(
   model: RealtimeModelName
-): Exclude<RealtimeModel, RealtimeModel.x2_1_fix> {
-  return isKnownModel(model) && model !== RealtimeModel.x2_1_fix ? model : RealtimeModel.x2_1;
+): Exclude<RealtimeModel, RealtimeModel.x2_2 | RealtimeModel.x2_2_flash> {
+  if (!isKnownModel(model) || model === RealtimeModel.x2_2) {
+    return RealtimeModel.x2_1;
+  }
+  if (model === RealtimeModel.x2_2_flash) {
+    return RealtimeModel.x2_1_flash;
+  }
+  return model;
 }
 
 /**
@@ -73,8 +90,9 @@ function modelDefaults(
 const MODEL_DISPLAY_NAMES: Readonly<Record<RealtimeModel, string>> = {
   [RealtimeModel.x2_0]: "X2.0",
   [RealtimeModel.x2_1]: "X2.1",
-  [RealtimeModel.x2_1_fix]: "X2.1 Fix",
-  [RealtimeModel.x2_1_flash]: "X2.1 Flash",
+  [RealtimeModel.x2_1_flash]: "X2.1-Flash",
+  [RealtimeModel.x2_2]: "X2.2",
+  [RealtimeModel.x2_2_flash]: "X2.2-Flash",
 };
 
 /**
@@ -163,16 +181,6 @@ export function modelDisplayName(
 }
 
 /**
- * Resolves model-specific realtime endpoints, falling back to the client's environment.
- */
-export function modelBaseURL(
-  model: RealtimeModelName
-): string | undefined {
-  isKnownModel(model);
-  return model === RealtimeModel.x2_1_fix ? "https://dev.22duck.cn/open/api/v1" : undefined;
-}
-
-/**
  * Returns fixed video formats at the recommended frame rate, or an empty list for pixel-budget sizing.
  */
 export function supportedVideoFormats(
@@ -247,30 +255,28 @@ export function defaultCameraVideoFormat(
 }
 
 /**
- * Configurable providers with Agora as the default.
+ * All RTC providers ordered with Agora first.
  */
-const CUSTOM_MODEL_RTC_PROVIDERS: readonly RtcProvider[] = Object.freeze([
+const RTC_PROVIDERS_AGORA_FIRST: readonly RtcProvider[] = Object.freeze([
   RtcProvider.agora,
   ...Object.values(RtcProvider).filter(provider => provider !== RtcProvider.agora),
 ]);
 
 /**
- * Supported RTC providers per model, with the default first. Frozen lists prevent mutation of shared
- * capabilities.
+ * All RTC providers ordered with VeRTC first for X2.0.
  */
-const MODEL_RTC_PROVIDERS: Readonly<Record<RealtimeModel, readonly RtcProvider[]>> = {
-  [RealtimeModel.x2_0]: Object.freeze([RtcProvider.vertc]),
-  [RealtimeModel.x2_1]: Object.freeze([RtcProvider.agora]),
-  [RealtimeModel.x2_1_fix]: CUSTOM_MODEL_RTC_PROVIDERS,
-  [RealtimeModel.x2_1_flash]: CUSTOM_MODEL_RTC_PROVIDERS,
-};
+const RTC_PROVIDERS_VERTC_FIRST: readonly RtcProvider[] = Object.freeze([
+  RtcProvider.vertc,
+  ...RTC_PROVIDERS_AGORA_FIRST.filter(provider => provider !== RtcProvider.vertc),
+]);
 
 /**
- * Returns configurable RTC providers, with the default first. Custom models default to Agora and allow
- * other integrated providers; server-side model support is determined by the service.
+ * Returns all integrated RTC providers, with the default first. X2.0 defaults to VeRTC and other
+ * models default to Agora. Server-side availability is determined by the service.
  */
 export function supportedRtcProviders(
   model: RealtimeModelName
 ): readonly RtcProvider[] {
-  return isKnownModel(model) ? MODEL_RTC_PROVIDERS[model] : CUSTOM_MODEL_RTC_PROVIDERS;
+  isKnownModel(model);
+  return model === RealtimeModel.x2_0 ? RTC_PROVIDERS_VERTC_FIRST : RTC_PROVIDERS_AGORA_FIRST;
 }

@@ -1,24 +1,5 @@
 import { RealtimeCameraFormat, RealtimeModel, cameraFormatSize, defaultCameraVideoFormat, supportedVideoFormats } from "@xmaxai/web-sdk";
 
-const COMMON_CAPTURE_RESOLUTIONS = ([
-  [640, 480],
-  [1280, 720],
-  [720, 1280],
-  [1920, 1080],
-  [1080, 1920],
-  [2560, 1440],
-  [3840, 2160],
-] as const).map(([width, height]) => ({ width, height, key: `${width}×${height}` }));
-
-/** Lists preferred capture sizes within the bounds reported by the browser. */
-export function captureResolutionOptions(capabilities?: Pick<MediaTrackCapabilities, "width" | "height">) {
-  const { width, height } = capabilities ?? {};
-  return COMMON_CAPTURE_RESOLUTIONS.filter(size =>
-    size.width >= (width?.min ?? 0) && size.width <= (width?.max ?? Infinity) &&
-    size.height >= (height?.min ?? 0) && size.height <= (height?.max ?? Infinity),
-  );
-}
-
 /** 根据模型支持的预设选择摄像头尺寸，切换模型时尽量保留画面比例。 */
 export function resolveCameraConfiguration(model: RealtimeModel, preset: RealtimeCameraFormat, isMobile: boolean) {
   const format = defaultCameraVideoFormat(model);

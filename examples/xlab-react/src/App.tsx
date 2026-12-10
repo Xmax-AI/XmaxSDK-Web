@@ -1,5 +1,4 @@
 import {
-  MediaDevices,
   RealtimeCamera,
   RealtimeCameraFormat,
   RealtimeConfiguration,
@@ -9,7 +8,6 @@ import {
   RealtimeMicrophone,
   RtcProvider,
   modelDisplayName,
-  supportedRtcProviders,
   XmaxClient,
   XmaxConfiguration,
   XmaxEnvironment,
@@ -37,7 +35,7 @@ import { StatisticsPanel } from "./StatisticsPanel";
 import { compressReferenceImage } from "./compressReferenceImage";
 import { CameraPresetPicker } from "./CameraPresetPicker";
 import { CaptureDevicePicker, useCaptureDevices, type CaptureInputKind } from "./CaptureDevicePicker";
-import { captureResolutionOptions, resolveCameraConfiguration } from "./cameraConfiguration";
+import { resolveCameraConfiguration } from "./cameraConfiguration";
 import { RemoteRecorder } from "./recording/RemoteRecorder";
 import { RecordingControl, type RecordingStatus } from "./recording/RecordingControl";
 import { RecordingSaveDialog } from "./recording/RecordingSaveDialog";
@@ -71,6 +69,7 @@ export function App() {
   const [apiKey, setApiKey] = useState(
     () => localStorage.getItem(API_KEY_STORAGE) ?? "",
   );
+  const [environment, setEnvironment] = useState(XmaxEnvironment.china);
   const [model, setModel] = useState<RealtimeModel>(RealtimeModel.x2_1);
   const [provider, setProvider] = useState<RtcProvider>(RtcProvider.agora);
   const [cameraPreset, setCameraPreset] = useState<RealtimeCameraFormat>(() =>
@@ -82,11 +81,6 @@ export function App() {
   const [wechatOpen, setWechatOpen] = useState(false);
   const [keyEditorOpen, setKeyEditorOpen] = useState(false);
   const [cameraDeviceId, setCameraDeviceId] = useState<string>();
-  const [captureResolution, setCaptureResolution] = useState("");
-  const [cameraCapabilities, setCameraCapabilities] = useState<{
-    deviceId: string;
-    ranges: Awaited<ReturnType<typeof MediaDevices.getCameraCapabilities>>;
-  }>();
   const [microphoneDeviceId, setMicrophoneDeviceId] = useState<string | null | undefined>(null);
   const [prompt, setPrompt] = useState("");
   const [activeModeKey, setActiveModeKey] = useState<ExampleModeKey>("charx");
@@ -206,11 +200,11 @@ export function App() {
       new XmaxClient(
         new XmaxConfiguration({
           apiKey: apiKey || "xlab-local-preview",
-          environment: XmaxEnvironment.china,
+          environment,
           loggerOptions: XmaxLoggerOption.all,
         }),
       ),
-    [apiKey],
+    [apiKey, environment],
   );
 
   const clientRef = useRef(client);
@@ -265,25 +259,7 @@ export function App() {
   }, []);
 
   const sessionActive = localStream !== undefined;
-  const availableProviders = supportedRtcProviders(model);
   const cameraConfiguration = resolveCameraConfiguration(model, cameraPreset, isMobileLayout);
-  const cameras = devices.filter(device => device.kind === "videoinput");
-  const captureDeviceId = cameraDeviceId ?? (cameras.length === 1 ? cameras[0]?.deviceId : undefined);
-  useEffect(() => {
-    if (!captureDeviceId || sessionActive) return;
-
-    let active = true;
-    void MediaDevices.getCameraCapabilities(captureDeviceId).then(ranges => {
-      if (active) setCameraCapabilities({ deviceId: captureDeviceId, ranges });
-    });
-    return () => { active = false; };
-  }, [captureDeviceId, devices, sessionActive]);
-  const captureOptions = captureResolutionOptions(
-    cameraCapabilities && cameraCapabilities.deviceId === captureDeviceId ? cameraCapabilities.ranges : undefined,
-  );
-  const captureFormat = captureOptions.find(option => option.key === captureResolution);
-  const { width: defaultCaptureWidth, height: defaultCaptureHeight } = cameraConfiguration.videoFormat;
-  const autoCaptureResolutionLabel = `Auto · ${defaultCaptureWidth}×${defaultCaptureHeight}`;
 
   useEffect(() => {
     const realtime = realtimeRef.current;
@@ -404,7 +380,6 @@ export function App() {
         videoFormat: cameraConfiguration.isPresetLocked
           ? cameraConfiguration.videoFormat
           : cameraConfiguration.preset,
-        captureFormat: captureFormat && { width: captureFormat.width, height: captureFormat.height },
         camera: cameraDeviceId === undefined ? undefined : RealtimeCamera.device(cameraDeviceId),
         microphone: microphoneDeviceId === null ? RealtimeMicrophone.disabled
           : microphoneDeviceId === undefined ? RealtimeMicrophone.systemDefault
@@ -745,12 +720,7 @@ export function App() {
           <div className="topbarRight">
             <div className="rtcModelPicker">
               <select className="rtcModelSelect" aria-label="Model" value={model} disabled={busy || sessionActive}
-                onChange={(event) => {
-                  const selectedModel = event.target.value as RealtimeModel;
-                  const providers = supportedRtcProviders(selectedModel);
-                  setModel(selectedModel);
-                  setProvider(current => providers.includes(current) ? current : providers[0]!);
-                }}>
+                onChange={(event) => setModel(event.target.value as RealtimeModel)}>
                 {Object.values(RealtimeModel).map((option) => (
                   <option key={option} value={option}>{modelDisplayName(option)}</option>
                 ))}
@@ -764,14 +734,24 @@ export function App() {
               <select className="rtcModelSelect" aria-label="RTC provider" value={provider}
                 disabled={busy || sessionActive}
                 onChange={(event) => setProvider(event.target.value as RtcProvider)}>
-                <option value={RtcProvider.agora} disabled={!availableProviders.includes(RtcProvider.agora)}>Agora</option>
-                <option value={RtcProvider.trtc} disabled={!availableProviders.includes(RtcProvider.trtc)}>TRTC</option>
-                <option value={RtcProvider.vertc} disabled={!availableProviders.includes(RtcProvider.vertc)}>VeRTC</option>
+                <option value={RtcProvider.agora}>Agora</option>
+                <option value={RtcProvider.trtc}>TRTC</option>
+                <option value={RtcProvider.vertc}>VeRTC</option>
               </select>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="m6 9 6 6 6-6" />
               </svg>
+            </div>
+            <div className="environmentPicker" role="group" aria-label="Service region">
+              <button type="button" aria-pressed={environment === XmaxEnvironment.china}
+                disabled={busy || sessionActive} onClick={() => setEnvironment(XmaxEnvironment.china)}>
+                China
+              </button>
+              <button type="button" aria-pressed={environment === XmaxEnvironment.global}
+                disabled={busy || sessionActive} onClick={() => setEnvironment(XmaxEnvironment.global)}>
+                Overseas
+              </button>
             </div>
             <div className="keyEntry" ref={keyFieldRef}>
               <button
@@ -853,10 +833,7 @@ export function App() {
               </button>
               <div className="heroInputPickers">
                 <CaptureDevicePicker kind="videoinput" devices={devices} selected={cameraDeviceId}
-                  disabled={busy || requestingAccess} onSelect={deviceId => {
-                    setCameraDeviceId(deviceId ?? undefined);
-                    setCaptureResolution("");
-                  }}
+                  disabled={busy || requestingAccess} onSelect={deviceId => setCameraDeviceId(deviceId ?? undefined)}
                   onRequestAccess={handleCaptureAccess} />
                 <CaptureDevicePicker kind="audioinput" devices={devices} selected={microphoneDeviceId}
                   disabled={busy || requestingAccess} onSelect={setMicrophoneDeviceId}
@@ -888,21 +865,6 @@ export function App() {
                 >
                   {CAMERA_ROTATIONS.map((angle) => <option key={angle} value={angle}>{angle}°</option>)}
                 </select>
-                <label className="heroInputPicker heroCaptureResolutionPicker">
-                  <select
-                    aria-label="Capture resolution"
-                    title="Preferred camera capture resolution"
-                    value={captureFormat?.key ?? ""}
-                    disabled={busy || requestingAccess}
-                    onChange={(event) => setCaptureResolution(event.currentTarget.value)}
-                  >
-                    <option value="">{autoCaptureResolutionLabel}</option>
-                    {captureOptions.map(option => <option key={option.key} value={option.key}>{option.key}</option>)}
-                  </select>
-                  <span className="heroInputButton" aria-hidden="true">
-                    <span className="heroInputText">{captureFormat?.key ?? autoCaptureResolutionLabel}</span>
-                  </span>
-                </label>
               </div>
             </div>
             <p className="agreement">

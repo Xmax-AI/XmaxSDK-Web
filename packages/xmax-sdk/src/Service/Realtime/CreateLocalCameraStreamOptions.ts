@@ -26,12 +26,6 @@ export interface CreateLocalCameraStreamOptions {
   videoFormat?: RealtimeVideoFormat | RealtimeCameraFormat;
 
   /**
-   * Preferred camera input dimensions before rotation. The browser selects a supported format.
-   * The frame rate defaults to the target frame rate, and the shared video uses the target dimensions.
-   */
-  captureFormat?: Pick<RealtimeVideoFormat, "width" | "height"> & Partial<Pick<RealtimeVideoFormat, "fps">>;
-
-  /**
    * The selected camera. Defaults to a front-facing preference.
    */
   camera?: RealtimeCamera;

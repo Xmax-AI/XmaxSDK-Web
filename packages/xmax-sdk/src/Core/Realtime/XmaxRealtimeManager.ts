@@ -930,7 +930,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
         }
         const {
           videoFormat,
-          captureFormat,
           camera = RealtimeCamera.position(CameraPosition.front),
           microphone = RealtimeMicrophone.disabled,
           rotation,
@@ -972,7 +971,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
         }
         const cameraOptions = {
           videoFormat: requestedFormat ?? defaultCameraVideoFormat(this.options.model),
-          captureFormat,
           camera,
           microphone,
           rotation,

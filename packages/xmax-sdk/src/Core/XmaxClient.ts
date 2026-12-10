@@ -15,7 +15,7 @@ import type { MediaServicing } from "../Service/Media/MediaServicing";
 import { MediaService } from "../Service/Media/MediaService";
 import type { StorageServicing } from "../Service/Storage/StorageServicing";
 import { StorageService } from "../Service/Storage/StorageService";
-import { RealtimeModel, modelBaseURL, type RealtimeModelName } from "../Service/Realtime/RealtimeModel";
+import { RealtimeModel, type RealtimeModelName } from "../Service/Realtime/RealtimeModel";
 import type { RealtimeConfiguration } from "./Realtime/RealtimeConfiguration";
 import { XmaxRealtimeManager } from "./Realtime/XmaxRealtimeManager";
 import { RealtimeEventRelayService } from "../Service/Realtime/RealtimeEventRelayService";
@@ -66,7 +66,7 @@ export class XmaxClient {
   /**
    * Creates a realtime media manager.
    *
-   * Uses a model-specific endpoint when provided, otherwise the client's realtime environment.
+   * Uses the client's realtime environment for session requests.
    *
    * @param options - The model and realtime generation configuration.
    * @returns A manager for local preview, realtime connections, and generation.
@@ -74,7 +74,7 @@ export class XmaxClient {
   createRealtimeManager(
     options: RealtimeConfiguration
   ): XmaxRealtimeManaging {
-    const baseURL = modelBaseURL(options.model) ?? realtimeApiBaseURL(this.configuration.environment);
+    const baseURL = realtimeApiBaseURL(this.configuration.environment);
     const apiService = new ApiService({
       apiKey: this.configuration.apiKey,
       baseURL

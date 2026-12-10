@@ -257,29 +257,12 @@ export class CameraController implements CameraControlling {
 
     const {
       videoFormat,
-      captureFormat,
       camera,
       microphone = RealtimeMicrophone.disabled,
       rotation = 0,
       mirror,
       warmupMs = 0,
     } = options;
-    if (captureFormat !== undefined && (
-      !captureFormat ||
-      !Number.isInteger(captureFormat.width) || captureFormat.width <= 0 ||
-      !Number.isInteger(captureFormat.height) || captureFormat.height <= 0 ||
-      (captureFormat.fps !== undefined && (!Number.isFinite(captureFormat.fps) || captureFormat.fps <= 0))
-    )) {
-      throw new XmaxError(
-        XmaxErrorCode.invalidConfiguration,
-        "Camera capture dimensions must be positive integers and fps must be finite and positive"
-      );
-    }
-    const requestedCaptureFormat = captureFormat && {
-      width: captureFormat.width,
-      height: captureFormat.height,
-      fps: captureFormat.fps,
-    };
     validateCameraRotation(rotation);
     if (!Number.isFinite(warmupMs) || warmupMs < 0) {
       throw new XmaxError(
@@ -319,7 +302,6 @@ export class CameraController implements CameraControlling {
 
       const { capture, track: mediaTrack } = await this.openCapture(
         resolvedFormat,
-        requestedCaptureFormat,
         camera,
         signal
       );
@@ -515,7 +497,6 @@ export class CameraController implements CameraControlling {
 
     const { capture, track: mediaTrack } = await this.openCapture(
       format,
-      this.capture?.captureFormat,
       RealtimeCamera.position(nextPosition),
       signal
     );
@@ -557,14 +538,12 @@ export class CameraController implements CameraControlling {
    */
   private async openCapture(
     format: RealtimeVideoFormat,
-    captureFormat: CameraStreamOptions["captureFormat"],
     camera: RealtimeCamera,
     signal: AbortSignal
   ): Promise<{ capture: CameraCapture; track: MediaStreamTrack }> {
     let candidate: CameraCapture | undefined;
     const result = await CameraCapture.open(
       format,
-      captureFormat,
       camera,
       this.storedRotation,
       this.storedMirror,

@@ -5,7 +5,6 @@ import { waitForCameraWarmup } from "../src/Foundation/Media/Camera/CameraWarmup
 import { CameraPosition } from "../src/Foundation/Media/Camera/CameraPosition";
 import { AudioTrackFrameSource } from "../src/Foundation/Media/Audio/AudioTrackFrameSource";
 import { VideoTrackFrameSource } from "../src/Foundation/Media/Video/VideoTrackFrameSource";
-import { VideoContentMode } from "../src/Foundation/Media/Video/VideoContentMode";
 import { XmaxError, XmaxErrorCode } from "../src/Foundation/Errors/XmaxError";
 import type { PermissionManaging } from "../src/Foundation/Permissions/PermissionManaging";
 import type {
@@ -342,14 +341,13 @@ describe("CameraController", () => {
 
     const pending = controller.createLocalCameraStream({
       videoFormat: defaultFormat, camera: RealtimeCamera.position(CameraPosition.front),
-      captureFormat: { width: 1080, height: 1920, fps: 24 },
     }, abort.signal);
     const rejected = expect(pending).rejects.toMatchObject({ code: XmaxErrorCode.cancelled });
     await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
     expect(source.stop).toHaveBeenCalledOnce();
     expect(getUserMedia).toHaveBeenLastCalledWith({ video: {
       deviceId: { exact: "front-wide" }, facingMode: { ideal: "user" },
-      width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 24 },
+      width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 },
     } });
     abort.abort();
     await rejected;
@@ -363,110 +361,48 @@ describe("CameraController", () => {
     { width: 1080, height: 1920, succeeds: true, crop: { width: 1080, height: 1920 } },
     { width: 1920, height: 1080, succeeds: true, crop: { width: 1920, height: 1080 } },
     { width: 1080, height: 1920, succeeds: false, crop: { width: 608, height: 1080 } },
-    { width: 1080, height: 1920, manual: true, succeeds: true, crop: { width: 1080, height: 1920 } },
-    { width: 1920, height: 1080, manual: true, succeeds: true, crop: { width: 1920, height: 1080 } },
-    { width: 1080, height: 1920, manual: true, captureWidth: 2160, captureHeight: 3840,
-      succeeds: true, crop: { width: 2160, height: 3840 } },
-  ])("reopens when the first frame has the opposite orientation to $width × $height (manual: $manual, succeeds: $succeeds)", async ({
-    width, height, manual = false, captureWidth = width, captureHeight = height, succeeds, crop,
+  ])("reopens when the first frame has the opposite orientation to $width × $height (succeeds: $succeeds)", async ({
+    width, height, succeeds, crop,
   }) => {
     const { controller, env, getUserMedia, tracks } = makeController();
-    env.video.videoWidth = captureHeight;
-    env.video.videoHeight = captureWidth;
+    env.video.videoWidth = height;
+    env.video.videoHeight = width;
     const open = getUserMedia.getMockImplementation()!;
     getUserMedia.mockImplementationOnce(open);
     getUserMedia.mockImplementationOnce(async request => {
       expect(tracks[0]?.stop).toHaveBeenCalledOnce();
       if (succeeds) {
-        env.video.videoWidth = captureWidth;
-        env.video.videoHeight = captureHeight;
+        env.video.videoWidth = width;
+        env.video.videoHeight = height;
       }
       return open(request);
     });
 
     const stream = await controller.createLocalCameraStream({
       videoFormat: defaultFormat.resized(width, height),
-      captureFormat: manual ? { width: captureWidth, height: captureHeight } : undefined,
       camera: RealtimeCamera.position(CameraPosition.front),
     }, operationSignal);
 
     expect(getUserMedia.mock.calls).toEqual([[{ video: {
-      width: { ideal: captureWidth },
-      height: { ideal: captureHeight },
+      width: { ideal: width },
+      height: { ideal: height },
       frameRate: { ideal: 30 },
       facingMode: { ideal: "user" },
     } }], [{ video: {
-      width: { ideal: captureHeight },
-      height: { ideal: captureWidth },
+      width: { ideal: height },
+      height: { ideal: width },
       frameRate: { ideal: 30 },
       facingMode: { ideal: "user" },
     } }]]);
     expect(tracks[0]?.applyConstraints).not.toHaveBeenCalled();
     expect(tracks[1]?.applyConstraints).not.toHaveBeenCalled();
     expect(stream.videoTrack?.cameraFrameGeometry).toMatchObject({
-      initialRequest: { width: captureWidth, height: captureHeight },
-      requested: { width: captureHeight, height: captureWidth },
-      source: succeeds ? { width: captureWidth, height: captureHeight } : { width: captureHeight, height: captureWidth },
+      initialRequest: { width, height },
+      requested: { width: height, height: width },
+      source: succeeds ? { width, height } : { width: height, height: width },
       crop,
       output: { width, height },
     });
-    await controller.stopLocalCameraStream();
-  });
-
-  it("retains an explicitly selected landscape capture for portrait model input", async () => {
-    const { controller, env, tracks } = makeController();
-    env.video.videoWidth = 3840;
-    env.video.videoHeight = 2160;
-    const stream = await controller.createLocalCameraStream({
-      videoFormat: defaultFormat,
-      captureFormat: { width: 3840, height: 2160 },
-      camera: RealtimeCamera.position(CameraPosition.front),
-    }, operationSignal);
-    expect(tracks[0]?.applyConstraints).not.toHaveBeenCalled();
-    expect(stream.videoTrack?.cameraFrameGeometry).toMatchObject({
-      source: { width: 3840, height: 2160 },
-      crop: { width: 1215, height: 2160 },
-      output: { width: 1080, height: 1920 },
-    });
-    await controller.stopLocalCameraStream();
-  });
-
-  it("scales higher-resolution capture to the target and retains capture dimensions on update", async () => {
-    const { controller, env, getUserMedia, rtc, tracks } = makeController();
-    env.video.videoWidth = 3840;
-    env.video.videoHeight = 2160;
-    const stream = await controller.createLocalCameraStream({
-      videoFormat: defaultFormat.resized(1920, 1080),
-      captureFormat: { width: 3840, height: 2160, fps: 60 },
-      camera: RealtimeCamera.position(CameraPosition.back),
-      mirror: false,
-    }, operationSignal);
-    const captureConstraints = {
-      width: { ideal: 3840 },
-      height: { ideal: 2160 },
-      frameRate: { ideal: 60 },
-      facingMode: { ideal: "environment" },
-    };
-    expect(getUserMedia).toHaveBeenCalledWith({ video: captureConstraints });
-    expect(stream.videoTrack?.mediaStreamTrack).toBe(env.output);
-    expect(env.canvas).toMatchObject({ width: 1920, height: 1080 });
-    expect(stream.videoTrack?.cameraFrameGeometry).toEqual({
-      initialRequest: { width: 3840, height: 2160 },
-      requested: { width: 3840, height: 2160 },
-      source: { width: 3840, height: 2160 },
-      crop: { width: 3840, height: 2160 },
-      output: { width: 1920, height: 1080 },
-    });
-    const view = { isMirrored: false, setMediaStream: vi.fn() };
-    VideoRenderRegistry.binding(stream.videoTrack!)!.attachHandler(view, VideoContentMode.fill);
-    const preview = view.setMediaStream.mock.calls[0]![0] as MediaStream;
-    expect(preview.getTracks()).toEqual([env.output]);
-    await controller.prepareForConnection(operationSignal);
-    expect(rtc.setExternalMediaTracks).toHaveBeenCalledWith({ videoTrack: env.output, source: "camera" });
-
-    await controller.updateVideoFormat(defaultFormat, operationSignal);
-    expect(tracks[0]?.applyConstraints).toHaveBeenCalledWith(captureConstraints);
-    expect(env.canvas).toMatchObject({ width: 1080, height: 1920 });
     await controller.stopLocalCameraStream();
   });
 

@@ -13,15 +13,9 @@ import { CameraPosition } from "../../Foundation/Media/Camera/CameraPosition";
 import type { CameraRotation } from "../../Foundation/Media/Camera/CameraRotation";
 import { CameraRotationProcessor } from "../../Foundation/Media/Camera/CameraRotationProcessor";
 import { waitForMediaOperation } from "../../Foundation/Media/MediaOperation";
-import type { CreateLocalCameraStreamOptions } from "../../Service/Realtime/CreateLocalCameraStreamOptions";
 import type { RealtimeCamera } from "../../Service/Realtime/RealtimeCamera";
 import type { RealtimeVideoFormat } from "../../Service/Realtime/RealtimeVideoFormat";
 import { captureDeviceTrack } from "../CaptureDeviceTrack";
-
-/**
- * The optional browser camera capture settings, independent of the processed output format.
- */
-type CaptureFormat = CreateLocalCameraStreamOptions["captureFormat"];
 
 /**
  * The time allowed to identify the system default before using the unknown-facing behavior.
@@ -49,7 +43,6 @@ export class CameraCapture {
   private constructor(
     private readonly source: MediaStreamTrack,
     readonly position: CameraPosition | undefined,
-    readonly captureFormat: CaptureFormat,
     private readonly rotation: CameraRotation,
     private readonly mirrored: boolean,
     private readonly onError: XmaxErrorListener,
@@ -60,14 +53,13 @@ export class CameraCapture {
    */
   static async open(
     format: RealtimeVideoFormat,
-    captureFormat: CaptureFormat,
     camera: RealtimeCamera,
     rotation: CameraRotation,
     mirror: boolean | undefined,
     onError: XmaxErrorListener,
     signal: AbortSignal
   ): Promise<{ capture: CameraCapture; track: MediaStreamTrack }> {
-    const constraints = CameraCapture.constraints(format, rotation, captureFormat);
+    const constraints = CameraCapture.constraints(format, rotation);
     const deviceConstraints: MediaTrackConstraints = camera.kind === "position"
       ? { facingMode: { ideal: camera.position === CameraPosition.front ? "user" : "environment" } }
       : { deviceId: { exact: camera.id } };
@@ -85,7 +77,7 @@ export class CameraCapture {
           mirrored = await CameraCapture.isSystemDefaultCamera(camera.id, signal);
         }
 
-        const capture = new CameraCapture(source, resolvedPosition, captureFormat, rotation, mirrored, onError);
+        const capture = new CameraCapture(source, resolvedPosition, rotation, mirrored, onError);
         const track = await capture.output(format, constraints, signal, checkOrientation ? () => {
           retryDeviceId = deviceId;
           throw orientationMismatch;
@@ -151,7 +143,7 @@ export class CameraCapture {
     signal: AbortSignal
   ): Promise<MediaStreamTrack> {
     const previous = this.source.getConstraints();
-    const constraints = CameraCapture.constraints(format, this.rotation, this.captureFormat);
+    const constraints = CameraCapture.constraints(format, this.rotation);
     await this.source.applyConstraints({
       ...previous,
       ...constraints,
@@ -197,9 +189,7 @@ export class CameraCapture {
     const { width, height, fps } = format;
     const { width: sourceWidth, height: sourceHeight } = this.source.getSettings();
     const matchesSource = this.rotation === 0 && sourceWidth && sourceHeight &&
-      (this.captureFormat
-        ? sourceWidth === width && sourceHeight === height
-        : sourceWidth * height === sourceHeight * width);
+      sourceWidth * height === sourceHeight * width;
     const outputWidth = this.mirrored && matchesSource ? sourceWidth : width;
     const outputHeight = this.mirrored && matchesSource ? sourceHeight : height;
     if (this.processed) {
@@ -234,9 +224,7 @@ export class CameraCapture {
         onOppositeOrientation && (video => {
           const targetOrientation = Math.sign(width - height);
           const sourceOrientation = Math.sign(video.videoWidth - video.videoHeight);
-          const requestedOrientation = Math.sign(requestedWidth - requestedHeight);
-          if (this.rotation === 0 && targetOrientation !== 0 && requestedOrientation === targetOrientation &&
-            sourceOrientation === -targetOrientation) {
+          if (this.rotation === 0 && targetOrientation !== 0 && sourceOrientation === -targetOrientation) {
             return onOppositeOrientation(video);
           }
         })
@@ -296,18 +284,17 @@ export class CameraCapture {
   }
 
   /**
-   * Builds ideal browser capture constraints from explicit settings or the rotation-adjusted output format.
+   * Builds ideal browser capture constraints from the rotation-adjusted output format.
    */
   private static constraints(
     format: RealtimeVideoFormat,
-    rotation: CameraRotation,
-    captureFormat: CaptureFormat
+    rotation: CameraRotation
   ) {
     const quarterTurn = rotation === 90 || rotation === 270;
     return {
-      width: { ideal: captureFormat?.width ?? (quarterTurn ? format.height : format.width) },
-      height: { ideal: captureFormat?.height ?? (quarterTurn ? format.width : format.height) },
-      frameRate: { ideal: captureFormat?.fps ?? format.fps },
+      width: { ideal: quarterTurn ? format.height : format.width },
+      height: { ideal: quarterTurn ? format.width : format.height },
+      frameRate: { ideal: format.fps },
     };
   }
 }

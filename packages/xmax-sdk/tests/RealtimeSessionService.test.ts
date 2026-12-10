@@ -437,11 +437,12 @@ describe("RealtimeSessionService", () => {
 describe("caller-selected RTC provider", () => {
   const vertc = { room_id: "000123", rtc_app_id: "69a177e226e9b90176a86b96", room_token: "token-v1", user_id: "ve-user", bot_name: "bot_001" };
 
-  it("closes the X2.1 Fix session if the server responds with a different RTC provider", async () => {
+  it("closes a session if the server responds with a provider different from the requested one", async () => {
     const api = new ApiServicingStub();
     api.postResponses = [sessionPayload({ modelExtra: JSON.stringify(agoraModelExtra) })];
     api.deleteResponses = [{}];
-    await expect(makeService(api, RtcProvider.vertc).createSession(RealtimeModel.x2_1_fix)).rejects.toMatchObject({
+    const service = new RealtimeSessionService({ apiService: api, provider: RtcProvider.vertc, requestProvider: true });
+    await expect(service.createSession(RealtimeModel.x2_2)).rejects.toMatchObject({
       code: XmaxErrorCode.sessionError,
       message: "RTC provider mismatch: requested vertc, received agora",
     });
