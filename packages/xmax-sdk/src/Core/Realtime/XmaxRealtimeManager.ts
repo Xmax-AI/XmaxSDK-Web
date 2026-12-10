@@ -447,6 +447,27 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
   }
 
   /**
+   * The local media preview volume, from 0 to 1.
+   */
+  get localAudioVolume(): number {
+    return this.storedLocalAudioVolume;
+  }
+
+  /**
+   * The remote generated audio volume, from 0 to 1.
+   */
+  get remoteAudioVolume(): number {
+    return this.storedRemoteAudioVolume;
+  }
+
+  /**
+   * The media-source track owned by this manager.
+   */
+  private get currentLocalTrack(): RealtimeVideoTrack | undefined {
+    return this.mediaController.currentTrack;
+  }
+
+  /**
    * Updates a disconnected camera within a media operation and resets quality baselines after success.
    */
   async updateCameraFormat(
@@ -698,20 +719,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       "downlink",
       level
     );
-  }
-
-  /**
-   * The local media preview volume, from 0 to 1.
-   */
-  get localAudioVolume(): number {
-    return this.storedLocalAudioVolume;
-  }
-
-  /**
-   * The remote generated audio volume, from 0 to 1.
-   */
-  get remoteAudioVolume(): number {
-    return this.storedRemoteAudioVolume;
   }
 
   /**
@@ -1167,13 +1174,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
         );
       }
     );
-  }
-
-  /**
-   * The media-source track owned by this manager.
-   */
-  private get currentLocalTrack(): RealtimeVideoTrack | undefined {
-    return this.mediaController.currentTrack;
   }
 
   /**

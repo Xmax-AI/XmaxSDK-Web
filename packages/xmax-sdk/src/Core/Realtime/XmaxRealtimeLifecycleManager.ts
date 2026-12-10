@@ -114,6 +114,16 @@ export type RealtimeCleanupHandler = (
 export interface RealtimeOperationToken {
 
   /**
+   * Whether the lease remains valid, for synchronous lower-level validity callbacks.
+   */
+  readonly isCurrent: boolean;
+
+  /**
+   * The cancellation signal for interruptible work such as fetch.
+   */
+  readonly signal: AbortSignal;
+
+  /**
    * Sets the resources to release if the operation fails or its caller cancels it.
    */
   setFailureScope(
@@ -124,16 +134,6 @@ export interface RealtimeOperationToken {
    * Verifies lifecycle ownership after an asynchronous boundary.
    */
   ensureCurrent(): void;
-
-  /**
-   * Whether the lease remains valid, for synchronous lower-level validity callbacks.
-   */
-  readonly isCurrent: boolean;
-
-  /**
-   * The cancellation signal for interruptible work such as fetch.
-   */
-  readonly signal: AbortSignal;
 }
 
 /**

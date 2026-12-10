@@ -35,6 +35,52 @@ import type { RealtimeExternalVideoStreamOptions } from "../../Media/External/Re
 export interface XmaxRealtimeManaging {
 
   /**
+   * The realtime capability configuration.
+   */
+  readonly options: RealtimeConfiguration;
+
+  /**
+   * The current connection and generation state.
+   */
+  readonly currentState: RealtimeState;
+
+  /**
+   * The camera media format, unaffected by uplink quality changes; undefined without a camera stream.
+   */
+  readonly currentCameraVideoFormat?: RealtimeVideoFormat;
+
+  /**
+   * The predefined format matching the camera dimensions.
+   */
+  readonly currentCameraFormat?: RealtimeCameraFormat;
+
+  /**
+   * @deprecated Use currentCameraFormat.
+   */
+  readonly currentCameraPreset?: RealtimeCameraFormat;
+
+  /**
+   * The successfully applied uplink level; undefined when disconnected or no local uplink exists.
+   */
+  readonly uplinkQualityLevel?: RealtimeQualityLevel;
+
+  /**
+   * The submitted downlink level; undefined before generation or while disconnected. Returned media may
+   * reflect the change later.
+   */
+  readonly downlinkQualityLevel?: RealtimeQualityLevel;
+
+  /**
+   * The local preview audio volume, from 0 to 1.
+   */
+  readonly localAudioVolume: number;
+
+  /**
+   * The remote generated audio playback volume, from 0 to 1.
+   */
+  readonly remoteAudioVolume: number;
+
+  /**
    * Observes the fixed media baseline once source creation or a camera-format change resolves it.
    *
    * Registration synchronously replays the current size, including undefined without local media.
@@ -111,48 +157,12 @@ export interface XmaxRealtimeManaging {
   ): Promise<void>;
 
   /**
-   * The realtime capability configuration.
-   */
-  readonly options: RealtimeConfiguration;
-
-  /**
-   * The current connection and generation state.
-   */
-  readonly currentState: RealtimeState;
-
-  /**
-   * The camera media format, unaffected by uplink quality changes; undefined without a camera stream.
-   */
-  readonly currentCameraVideoFormat?: RealtimeVideoFormat;
-
-  /**
-   * The predefined format matching the camera dimensions.
-   */
-  readonly currentCameraFormat?: RealtimeCameraFormat;
-
-  /**
-   * @deprecated Use currentCameraFormat.
-   */
-  readonly currentCameraPreset?: RealtimeCameraFormat;
-
-  /**
    * Updates a ready, disconnected camera's format while retaining its SDK track and view binding. A
    * predefined format preserves the current frame rate, bitrate, and encoding preference.
    */
   updateCameraFormat(
     format: RealtimeVideoFormat | RealtimeCameraFormat
   ): Promise<void>;
-
-  /**
-   * The successfully applied uplink level; undefined when disconnected or no local uplink exists.
-   */
-  readonly uplinkQualityLevel?: RealtimeQualityLevel;
-
-  /**
-   * The submitted downlink level; undefined before generation or while disconnected. Returned media may
-   * reflect the change later.
-   */
-  readonly downlinkQualityLevel?: RealtimeQualityLevel;
 
   /**
    * Sets the uplink encoding level during generation. Agora can adjust local track constraints when
@@ -189,16 +199,6 @@ export interface XmaxRealtimeManaging {
   adjustDownlinkQuality(
     direction: "upgrade" | "downgrade"
   ): Promise<void>;
-
-  /**
-   * The local preview audio volume, from 0 to 1.
-   */
-  readonly localAudioVolume: number;
-
-  /**
-   * The remote generated audio playback volume, from 0 to 1.
-   */
-  readonly remoteAudioVolume: number;
 
   /**
    * Sets the realtime state listener.

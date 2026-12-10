@@ -93,6 +93,11 @@ export interface XmaxRealtimeDependencies {
 export interface XmaxRealtimeBindings {
 
   /**
+   * Releases the resources selected by lifecycle termination.
+   */
+  cleanup: RealtimeCleanupHandler;
+
+  /**
    * Clears statistics before accepting a replacement remote stream.
    */
   clearRemoteVideoStatistics(): void;
@@ -124,11 +129,6 @@ export interface XmaxRealtimeBindings {
     sessionID: string,
     error: XmaxError
   ): Promise<void>;
-
-  /**
-   * Releases the resources selected by lifecycle termination.
-   */
-  cleanup: RealtimeCleanupHandler;
 
   /**
    * Applies an uplink quality change inside the admitted configuration operation.
