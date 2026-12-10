@@ -186,16 +186,11 @@ We introduce XmaxSDK, a JavaScript SDK designed for real-time interactive video 
 npm install @xmaxai/web-sdk
 ```
 
-The package includes optional React components at `@xmaxai/web-sdk/react`.
-React applications use their own React installation; non-React applications do not need React.
-
-For HTML pages without a build tool, see the [browser distribution](materials/browser.md).
-
 <br>
 
 ## Quick Start
 
-Create a camera stream, start realtime generation, and display the result:
+Use your front camera to turn yourself into a character from a reference image in real time.
 
 ```javascript
 import {
@@ -240,19 +235,7 @@ videoView.remoteTrack = remoteStream.videoTrack
 await realtime.close()
 ```
 
-To replace an active generation task in the same RTC session, call `realtime.restartGeneration()`.
-It uses the current local stream and generation conditions. Pass `{ context }` to use new conditions.
-Migrate calls that previously passed `restart: true` to `startGeneration()` to this method.
-
 <br>
-
-Session HTTP heartbeats begin when the session first enters `generating`, then continue
-every 10 seconds after the preceding heartbeat finishes. The SDK measures the time from
-connection startup, before creating the session, until entering `generating`, including
-render warmup and any wait before generation starts. The first heartbeat sends this duration
-as `firstHeartbeatGraceSeconds`, rounded up to whole seconds; later heartbeats omit it.
-This value is calculated automatically and is not sent when creating a session.
-The backend determines how the reported duration affects session expiry and billing.
 
 ## Example Project
 
