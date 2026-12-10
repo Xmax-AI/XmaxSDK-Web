@@ -212,7 +212,7 @@ const client = new XmaxClient(new XmaxConfiguration({
 
 // Initialize the realtime manager
 const realtime = client.createRealtimeManager(
-  new RealtimeConfiguration({ model: RealtimeModel.x2_1 })
+  new RealtimeConfiguration({ model: RealtimeModel.x2_2 })
 )
 
 // Create the video view
