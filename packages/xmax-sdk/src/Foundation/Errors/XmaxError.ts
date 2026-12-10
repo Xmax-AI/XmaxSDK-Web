@@ -64,11 +64,6 @@ export enum XmaxErrorCode {
   cameraPermissionDenied = "CAMERA_PERMISSION_DENIED",
 
   /**
-   * @deprecated Retained for compatibility. Fixed camera warmup no longer throws this error.
-   */
-  cameraExposureTimeout = "CAMERA_EXPOSURE_TIMEOUT",
-
-  /**
    * Microphone permission was not granted.
    */
   microphonePermissionDenied = "MICROPHONE_PERMISSION_DENIED",

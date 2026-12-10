@@ -273,7 +273,7 @@ export function App() {
   }, [beautyOptions]);
 
   // 会话中沿用实际采集规格，窗口跨越移动端断点时只切换布局，不改变画面比例。
-  const stageFormat = (sessionActive && realtimeRef.current?.currentCameraVideoFormat) || cameraConfiguration.videoFormat;
+  const stageFormat = (sessionActive && realtimeRef.current?.currentCameraFormat) || cameraConfiguration.videoFormat;
   const stageStyle = { "--camera-aspect-ratio": stageFormat.width / stageFormat.height } as CSSProperties;
 
   /** 当前页签模式与提交生成时使用的文本条件。 */

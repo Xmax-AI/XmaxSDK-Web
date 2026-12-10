@@ -382,7 +382,7 @@ describe("resolved media size observation", () => {
     const snapshot = listener.mock.lastCall![0];
     expect(Object.isFrozen(snapshot)).toBe(true);
     expect(Reflect.set(snapshot, "width", 1)).toBe(false);
-    expect(s.manager.currentCameraVideoFormat?.width).toBe(1280);
+    expect(s.manager.currentCameraFormat?.width).toBe(1280);
     const late = vi.fn();
     s.manager.setResolvedMediaSizeListener(late);
     expect(late).toHaveBeenCalledOnce();
@@ -474,8 +474,7 @@ describe("XmaxRealtimeManager camera formats", () => {
     expect(create).toHaveBeenCalledWith({ videoFormat: expected, camera: RealtimeCamera.position(CameraPosition.back),
       microphone: RealtimeMicrophone.systemDefault, warmupMs: 0 }, expect.any(AbortSignal));
     expect(local.videoTrack?.videoFormat).toEqual(expected);
-    expect(s.manager.currentCameraFormat).toBe(cameraFormat);
-    expect(s.manager.currentCameraVideoFormat?.fps).toBe(expected.fps);
+    expect(s.manager.currentCameraFormat).toEqual(expected);
     expect(s.session.createCalls).toBe(0);
     await s.manager.close();
   });
@@ -548,18 +547,16 @@ describe("XmaxRealtimeManager camera formats", () => {
 
   it("switches preview presets without replacing the SDK track or bitrate options", async () => {
     const s = await preview();
-    expect(s.manager.currentCameraFormat).toBe(RealtimeCameraFormat.resolution1080x1920);
+    expect(s.manager.currentCameraFormat).toEqual(s.format);
     const track = s.local.videoTrack;
     await s.manager.updateCameraFormat(RealtimeCameraFormat.resolution1408x1408);
     expect(s.local.videoTrack).toBe(track);
-    expect(s.manager.currentCameraVideoFormat).toEqual(s.format.resized(1408, 1408));
-    expect(s.manager.currentCameraFormat).toBe(RealtimeCameraFormat.resolution1408x1408);
+    expect(s.manager.currentCameraFormat).toEqual(s.format.resized(1408, 1408));
     expect(s.stream.encoderConfigFormats).toHaveLength(0);
     expect(s.session.createCalls).toBe(0);
     await s.manager.connect(s.local);
     await expect(s.manager.updateCameraFormat(RealtimeCameraFormat.resolution1920x1080)).rejects.toMatchObject({ code: XmaxErrorCode.invalidConfiguration });
     await s.manager.close();
-    expect(s.manager.currentCameraVideoFormat).toBeUndefined();
     expect(s.manager.currentCameraFormat).toBeUndefined();
   });
 
@@ -567,7 +564,7 @@ describe("XmaxRealtimeManager camera formats", () => {
     const s = await preview();
     s.camera.updateVideoFormat.mockRejectedValueOnce(new Error("capture failed"));
     await expect(s.manager.updateCameraFormat(RealtimeCameraFormat.resolution1408x1408)).rejects.toThrow("capture failed");
-    expect(s.manager.currentCameraVideoFormat).toBe(s.format);
+    expect(s.manager.currentCameraFormat).toBe(s.format);
     const gate = makeDeferred<void>();
     s.camera.updateVideoFormat.mockReturnValueOnce(gate.promise);
     const pending = s.manager.updateCameraFormat(RealtimeCameraFormat.resolution1408x1408);
@@ -575,7 +572,7 @@ describe("XmaxRealtimeManager camera formats", () => {
     const rejected = expect(pending).rejects.toMatchObject({ code: XmaxErrorCode.cancelled });
     const closing = s.manager.close();
     gate.resolve(); await rejected; await closing;
-    expect(s.manager.currentCameraVideoFormat).toBeUndefined();
+    expect(s.manager.currentCameraFormat).toBeUndefined();
   });
 });
 
@@ -584,7 +581,7 @@ describe("XmaxRealtimeManager interaction lifecycle", () => {
 
   it.each(["test-trtc", RealtimeModel.x2_1, "test-vertc"])("binds %s output gestures only after generation and keeps model coordinates during quality changes", async model => {
     const s = makeManager(model);
-    const provider = s.manager.options.provider;
+    const provider = s.manager.configuration.provider;
     if (provider !== RtcProvider.trtc) {
       vi.spyOn(s.session, "createSession").mockResolvedValue(new RealtimeSession({ id: "interaction-session", connection: {
         provider, appID: "app", roomID: "room", userID: "user", roomToken: "token", botID: "bot",
@@ -665,9 +662,9 @@ describe("XmaxRealtimeManager adaptive quality", () => {
 
   function setup(fps = 30, model: string = adaptiveModel, adaptiveQualityEnabled = true) {
     const s = makeManager(model, adaptiveQualityEnabled);
-    if (s.manager.options.provider !== RtcProvider.trtc) {
+    if (s.manager.configuration.provider !== RtcProvider.trtc) {
       vi.spyOn(s.session, "createSession").mockResolvedValue(new RealtimeSession({
-        id: "adaptive-session", connection: { provider: s.manager.options.provider, roomID: "room", appID: "app",
+        id: "adaptive-session", connection: { provider: s.manager.configuration.provider, roomID: "room", appID: "app",
           userID: "user", roomToken: "token", botID: "bot" },
       }));
     }
@@ -703,12 +700,12 @@ describe("XmaxRealtimeManager adaptive quality", () => {
     await s.start();
     expect(s.manager.uplinkQualityLevel).toBe(RealtimeQualityLevel.l2);
     expect(s.manager.downlinkQualityLevel).toBe(RealtimeQualityLevel.l2);
-    const baseline = s.manager.currentCameraVideoFormat;
+    const baseline = s.manager.currentCameraFormat;
     await s.manager.setUplinkQualityLevel(RealtimeQualityLevel.l4);
     await s.manager.setDownlinkQualityLevel(RealtimeQualityLevel.l5);
     expect(s.manager.uplinkQualityLevel).toBe(RealtimeQualityLevel.l4);
     expect(s.manager.downlinkQualityLevel).toBe(RealtimeQualityLevel.l5);
-    expect(s.manager.currentCameraVideoFormat).toBe(baseline);
+    expect(s.manager.currentCameraFormat).toBe(baseline);
     await s.samples(1, 6);
     expect(s.manager.uplinkQualityLevel).toBe(RealtimeQualityLevel.l3);
     expect(s.manager.downlinkQualityLevel).toBe(RealtimeQualityLevel.l4);
@@ -721,7 +718,7 @@ describe("XmaxRealtimeManager adaptive quality", () => {
   it.each([adaptiveModel, "test-trtc", RealtimeModel.x2_0])("disables automatic adaptation and history but retains statistics and manual levels on %s", async model => {
     const storage = historyStorage();
     const s = setup(30, model, false);
-    const history = new QualityHistory(model, s.manager.options.provider);
+    const history = new QualityHistory(model, s.manager.configuration.provider);
     history.write("uplink", 4);
     history.write("downlink", 5);
     storage.getItem.mockClear();
@@ -880,7 +877,7 @@ describe("XmaxRealtimeManager adaptive quality", () => {
     await first.samples(5, 3);
     await first.manager.adjustDownlinkQuality("downgrade");
     await first.manager.adjustDownlinkQuality("downgrade");
-    const history = new QualityHistory(model, first.manager.options.provider);
+    const history = new QualityHistory(model, first.manager.configuration.provider);
     expect(history.read("uplink")).toBe(3);
     expect(history.read("downlink")).toBe(4);
     await first.manager.close();
@@ -900,7 +897,7 @@ describe("XmaxRealtimeManager adaptive quality", () => {
     await s.samples(5, 3);
     s.stream.updateDownlinkVideoResolution.mockRejectedValueOnce(new Error("failed"));
     await expect(s.manager.adjustDownlinkQuality("downgrade")).rejects.toThrow("failed");
-    const history = new QualityHistory(adaptiveModel, s.manager.options.provider);
+    const history = new QualityHistory(adaptiveModel, s.manager.configuration.provider);
     expect(history.read("uplink")).toBe(2);
     expect(history.read("downlink")).toBe(2);
     await s.manager.close();
@@ -948,7 +945,7 @@ describe("XmaxRealtimeManager adaptive quality", () => {
     expect(s.localStream.videoTrack!.videoFormat).toMatchObject({ width: 960, height: 512, fps: 16 });
     for (let i = 0; i < 4; i++) await s.manager.adjustUplinkQuality("upgrade");
     expect(s.localStream.videoTrack!.videoFormat).toMatchObject({ width: 1920, height: 1024, fps: 30 });
-    const history = new QualityHistory(adaptiveModel, s.manager.options.provider);
+    const history = new QualityHistory(adaptiveModel, s.manager.configuration.provider);
     expect(history.read("uplink")).toBe(1);
     expect(history.read("downlink")).toBe(2);
     expect(s.stream.updateDownlinkVideoResolution).not.toHaveBeenCalled();
@@ -964,7 +961,7 @@ describe("XmaxRealtimeManager adaptive quality", () => {
     s.stream.failEncoderConfig = new XmaxError(XmaxErrorCode.rtcError, "failed");
     await expect(s.manager.adjustUplinkQuality("downgrade")).rejects.toThrow("failed");
     expect(s.localStream.videoTrack!.videoFormat).toBe(previous);
-    expect(new QualityHistory(adaptiveModel, s.manager.options.provider).read("uplink")).toBe(2);
+    expect(new QualityHistory(adaptiveModel, s.manager.configuration.provider).read("uplink")).toBe(2);
     s.stream.failEncoderConfig = undefined;
     await s.manager.adjustUplinkQuality("downgrade");
     expect(s.localStream.videoTrack!.videoFormat).toMatchObject({ width: 1440, height: 768, fps: 24 });
@@ -1450,7 +1447,7 @@ describe("XmaxRealtimeManager external video", () => {
     vi.spyOn(ExternalVideoController.prototype, "stop").mockImplementation(async () => {
       if (active) { active = false; await input.stop(); }
     });
-    const provider = s.manager.options.provider;
+    const provider = s.manager.configuration.provider;
     if (provider !== RtcProvider.trtc) {
       vi.spyOn(s.session, "createSession").mockResolvedValue(new RealtimeSession({
         id: "frame-session", connection: { provider, roomID: "room", appID: "app", userID: "user", roomToken: "token", botID: "bot" },
@@ -1534,7 +1531,7 @@ describe("XmaxRealtimeManager external video", () => {
   it.each(["test-trtc", RealtimeModel.x2_1, "test-vertc"])("publishes video only without preview and preserves caller ownership for %s", async model => {
     const s = setup(model);
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
-    const provider = s.manager.options.provider;
+    const provider = s.manager.configuration.provider;
     if (provider !== RtcProvider.trtc) {
       vi.spyOn(s.session, "createSession").mockResolvedValue(new RealtimeSession({
         id: "external-session", connection: { provider, roomID: "room", appID: "app", userID: "user", roomToken: "token", botID: "bot" },
@@ -1582,7 +1579,7 @@ describe("XmaxRealtimeManager external video", () => {
   ] as const)("keeps normalized external-camera tracks for %s at %s × %s across quality changes and restarts", async (model, width, height) => {
     const s = setup(model, new RealtimeVideoFormat({ width, height, fps: 30 }));
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
-    const provider = s.manager.options.provider;
+    const provider = s.manager.configuration.provider;
     if (provider !== RtcProvider.trtc) {
       vi.spyOn(s.session, "createSession").mockResolvedValue(new RealtimeSession({
         id: "external-interaction", connection: { provider, roomID: "room", appID: "app", userID: "user", roomToken: "token", botID: "bot" },

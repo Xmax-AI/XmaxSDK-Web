@@ -68,11 +68,11 @@ export class XmaxClient {
    *
    * Uses the client's realtime environment for session requests.
    *
-   * @param options - The model and realtime generation configuration.
+   * @param configuration - The model and realtime generation configuration.
    * @returns A manager for local preview, realtime connections, and generation.
    */
   createRealtimeManager(
-    options: RealtimeConfiguration
+    configuration: RealtimeConfiguration
   ): XmaxRealtimeManaging {
     const baseURL = realtimeApiBaseURL(this.configuration.environment);
     const apiService = new ApiService({
@@ -82,7 +82,7 @@ export class XmaxClient {
     const eventRelayService = new RealtimeEventRelayService(apiService);
 
     return new XmaxRealtimeManager(
-      options,
+      configuration,
       {
         apiService,
         eventRelayService,

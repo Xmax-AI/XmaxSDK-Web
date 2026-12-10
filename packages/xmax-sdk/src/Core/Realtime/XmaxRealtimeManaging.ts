@@ -37,7 +37,7 @@ export interface XmaxRealtimeManaging {
   /**
    * The realtime capability configuration.
    */
-  readonly options: RealtimeConfiguration;
+  readonly configuration: RealtimeConfiguration;
 
   /**
    * The current connection and generation state.
@@ -45,19 +45,9 @@ export interface XmaxRealtimeManaging {
   readonly currentState: RealtimeState;
 
   /**
-   * The camera media format, unaffected by uplink quality changes; undefined without a camera stream.
+   * The resolved camera media format, independent of uplink quality. Undefined without a camera stream.
    */
-  readonly currentCameraVideoFormat?: RealtimeVideoFormat;
-
-  /**
-   * The predefined format matching the camera dimensions.
-   */
-  readonly currentCameraFormat?: RealtimeCameraFormat;
-
-  /**
-   * @deprecated Use currentCameraFormat.
-   */
-  readonly currentCameraPreset?: RealtimeCameraFormat;
+  readonly currentCameraFormat?: RealtimeVideoFormat;
 
   /**
    * The successfully applied uplink level; undefined when disconnected or no local uplink exists.

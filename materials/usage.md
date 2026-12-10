@@ -41,7 +41,7 @@ and bitrate options.
 import { RealtimeCameraFormat } from "@xmaxai/web-sdk";
 
 await realtime.updateCameraFormat(RealtimeCameraFormat.resolution1408x1408);
-console.log(realtime.currentCameraVideoFormat, realtime.currentCameraFormat);
+console.log(realtime.currentCameraFormat);
 ```
 
 <br>

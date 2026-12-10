@@ -60,7 +60,7 @@ import {
 import { RealtimeTiming } from "../../Service/Realtime/RealtimeTiming";
 import type { RealtimeTimingListener } from "../../Service/Realtime/RealtimeTimingSnapshot";
 import type { XmaxRealtimeManaging } from "./XmaxRealtimeManaging";
-import { RealtimeCameraFormat, cameraFormatSize } from "../../Service/Realtime/RealtimeCameraFormat";
+import { cameraFormatSize, type RealtimeCameraFormat } from "../../Service/Realtime/RealtimeCameraFormat";
 import { RealtimeQualityLevel } from "../../Stream/Quality/RealtimeQualityLevel";
 import type { XmaxRealtimeConnectionManager } from "./XmaxRealtimeConnectionManager";
 import type { XmaxRealtimeGenerationManager } from "./XmaxRealtimeGenerationManager";
@@ -114,7 +114,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
   /**
    * The realtime generation configuration.
    */
-  readonly options: RealtimeConfiguration;
+  readonly configuration: RealtimeConfiguration;
 
   /**
    * The media-sizing and platform-capability service.
@@ -288,18 +288,18 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
   /**
    * Creates a realtime manager.
    *
-   * @param options - The realtime model and generation configuration.
+   * @param configuration - The realtime model and generation configuration.
    * @param dependencies - Optional service and controller replacements; capture and transport share one
    * RTC engine.
    */
   constructor(
-    options: RealtimeConfiguration,
+    configuration: RealtimeConfiguration,
     dependencies?: XmaxRealtimeDependencies
   ) {
-    this.options = options;
+    this.configuration = configuration;
 
     const components = XmaxRealtimeFactory.make(
-      options,
+      configuration,
       dependencies,
       this.timing,
       {
@@ -399,28 +399,10 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
   /**
    * The fixed camera media format, independent of adapted uplink dimensions.
    */
-  get currentCameraVideoFormat(): RealtimeVideoFormat | undefined {
+  get currentCameraFormat(): RealtimeVideoFormat | undefined {
     return this.mediaController.source === "camera"
       ? this.resolvedMediaVideoFormat ?? this.currentLocalTrack?.videoFormat
       : undefined;
-  }
-
-  /**
-   * The predefined format matching the camera dimensions.
-   */
-  get currentCameraFormat(): RealtimeCameraFormat | undefined {
-    const format = this.currentCameraVideoFormat;
-    return format && Object.values(RealtimeCameraFormat).find(candidate => {
-      const size = cameraFormatSize(candidate);
-      return size.width === format.width && size.height === format.height;
-    });
-  }
-
-  /**
-   * @deprecated Use currentCameraFormat.
-   */
-  get currentCameraPreset(): RealtimeCameraFormat | undefined {
-    return this.currentCameraFormat;
   }
 
   /**
@@ -477,7 +459,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       RealtimeOperationKind.media,
       undefined,
       async token => {
-        const current = this.currentCameraVideoFormat;
+        const current = this.currentCameraFormat;
         if (this.currentState.connectionState !== RealtimeConnectionState.ready ||
           this.connectionManager.currentSessionID || !current) {
           throw new XmaxError(
@@ -578,7 +560,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       level
     );
     let format: RealtimeVideoFormat;
-    if (this.options.provider === RtcProvider.trtc) {
+    if (this.configuration.provider === RtcProvider.trtc) {
       // TRTC changes frame rate only, retaining the applied dimensions, bitrate, and encoding preference.
       format = await this.streamController.updateUplinkFrameRate(target.fps);
     } else {
@@ -964,7 +946,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
         let requestedFormat: RealtimeVideoFormat | undefined;
         if (typeof videoFormat === "string") {
           const size = cameraFormatSize(videoFormat);
-          requestedFormat = supportedVideoFormats(this.options.model).find(format =>
+          requestedFormat = supportedVideoFormats(this.configuration.model).find(format =>
             format.width === size.width && format.height === size.height,
           );
           if (!requestedFormat) {
@@ -977,7 +959,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           requestedFormat = videoFormat;
         }
         const cameraOptions = {
-          videoFormat: requestedFormat ?? defaultCameraVideoFormat(this.options.model),
+          videoFormat: requestedFormat ?? defaultCameraVideoFormat(this.configuration.model),
           camera,
           microphone,
           rotation,
@@ -1704,7 +1686,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       baseline,
       level
     );
-    return this.options.provider === RtcProvider.trtc
+    return this.configuration.provider === RtcProvider.trtc
       ? format.resized(
         baseline.width,
         baseline.height
@@ -1726,7 +1708,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
     generationVideoFormat: RealtimeVideoFormat;
     paddingContain: boolean;
   } {
-    if (this.mediaController.source === "camera" && resolutionBuckets(this.options.model).length > 0) {
+    if (this.mediaController.source === "camera" && resolutionBuckets(this.configuration.model).length > 0) {
       return {
         generationVideoFormat: videoFormat,
         paddingContain: false
@@ -1775,7 +1757,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
     track: RealtimeVideoTrack
   ): QualityState | undefined {
     const previous = this.qualityStates.get(track);
-    if (previous && this.options.isAdaptiveQualityEnabled) {
+    if (previous && this.configuration.isAdaptiveQualityEnabled) {
       return undefined;
     }
 
@@ -1881,7 +1863,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
             initialQuality.level
           );
         },
-        model: this.options.model,
+        model: this.configuration.model,
         includeLocalAudio: this.mediaController.hasAudio,
         ensureCurrent: () => token.ensureCurrent(),
         onPublished: () => {

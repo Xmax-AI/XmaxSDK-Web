@@ -24,7 +24,7 @@ describe("custom realtime models", () => {
 
     const client = new XmaxClient(new XmaxConfiguration({ apiKey: "test-key" }));
     const configuration = new RealtimeConfiguration({ model });
-    expect(client.createRealtimeManager(configuration).options.model).toBe(model);
+    expect(client.createRealtimeManager(configuration).configuration.model).toBe(model);
     const media = client.createMediaService(model);
     for (const size of [{ width: 1080, height: 1920 }, { width: 1920, height: 1080 }]) {
       expect(media.resolveModelInputSize(size)).toEqual(size);
