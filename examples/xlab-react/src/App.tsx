@@ -24,13 +24,15 @@ import {
 } from "@xmaxai/web-sdk";
 import { XmaxRealtimeDualVideo, XmaxRealtimeVideo } from "@xmaxai/web-sdk/react";
 import { formatNetworkQuality } from "./formatNetworkQuality";
-import { createRef, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createRef, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { EXAMPLE_MODES, faceRestorationForMode, type ExampleModeKey } from "./presets";
 import { ReferenceLibrary, type ReferenceItem } from "./ReferenceLibrary";
 import { ReferenceList } from "./ReferenceList";
 import { RemoteVolumeControl } from "./RemoteVolumeControl";
 import { StatisticsToggle } from "./StatisticsToggle";
+import { statisticsLabels } from "./statisticsLabels";
 import { ResultBeautyControl, ResultBeautyPanel } from "./ResultBeautyControl";
+import { useResultSoftening } from "./useResultSoftening";
 import { StatisticsPanel } from "./StatisticsPanel";
 import { compressReferenceImage } from "./compressReferenceImage";
 import { CameraPresetPicker } from "./CameraPresetPicker";
@@ -43,6 +45,31 @@ import type { RecordingResult } from "./recording/recordingMessages";
 
 const API_KEY_STORAGE = "xmax.xlab.apiKey";
 const CAMERA_ROTATIONS = [0, 90, 180, 270] as const satisfies readonly CameraRotation[];
+
+function useStoredValue<T extends string>(
+  key: string,
+  restore: (stored: string | null) => T,
+) {
+  const [value, setValue] = useState(() => {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(key);
+    } catch {
+      // Use the default when browser storage is unavailable.
+    }
+    return restore(stored);
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // The current selection still works for this page.
+    }
+  }, [key, value]);
+
+  return [value, setValue] as const;
+}
 
 /** 会话计时的显示文案（mm:ss）。 */
 function formatElapsed(totalSeconds: number): string {
@@ -66,12 +93,19 @@ function formatVideoResolution(statistics?: UplinkVideoStatistics): string {
 }
 
 export function App() {
-  const [apiKey, setApiKey] = useState(
-    () => localStorage.getItem(API_KEY_STORAGE) ?? "",
+  const [apiKey, setApiKey] = useStoredValue(API_KEY_STORAGE, stored => stored ?? "");
+  const [environment, setEnvironment] = useStoredValue(
+    "xmax.xlab.environment",
+    stored => Object.values(XmaxEnvironment).find(option => option === stored) ?? XmaxEnvironment.china,
   );
-  const [environment, setEnvironment] = useState(XmaxEnvironment.china);
-  const [model, setModel] = useState<RealtimeModel>(RealtimeModel.x2_1);
-  const [provider, setProvider] = useState<RtcProvider>(RtcProvider.agora);
+  const [model, setModel] = useStoredValue(
+    "xmax.xlab.model",
+    stored => Object.values(RealtimeModel).find(option => option === stored) ?? RealtimeModel.x2_2,
+  );
+  const [provider, setProvider] = useStoredValue(
+    "xmax.xlab.provider",
+    stored => Object.values(RtcProvider).find(option => option === stored) ?? RtcProvider.agora,
+  );
   const [cameraPreset, setCameraPreset] = useState<RealtimeCameraFormat>(() =>
     window.matchMedia("(max-width: 720px)").matches
       ? RealtimeCameraFormat.resolution1080x1920
@@ -99,6 +133,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [remoteAudioVolume, setRemoteAudioVolume] = useState(0);
   const [beautyEnabled, setBeautyEnabled] = useState(false);
+  const [softeningEnabled, setSofteningEnabled] = useState(false);
   const [beautySettings, setBeautySettings] = useState<Required<RealtimeVideoBeautyOptions>>({
     smoothness: 0.3,
     lightening: 0.2,
@@ -129,6 +164,12 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const wechatRef = useRef<HTMLDivElement>(null);
   const keyFieldRef = useRef<HTMLDivElement>(null);
+  const resultVideoRef = useRef<HTMLDivElement>(null);
+  const handleSofteningError = useCallback((message: string) => {
+    setSofteningEnabled(false);
+    setErrorText(message);
+  }, []);
+  useResultSoftening(resultVideoRef, softeningEnabled, remoteStream?.id, largeScreen, handleSofteningError);
   // 各分类拥有独立且常驻的列表节点，原生滚动位置不会随切换互相覆盖。
   const [presetRowRefs] = useState(() => ({
     charx: createRef<HTMLDivElement>(),
@@ -231,10 +272,6 @@ export function App() {
   const referenceUploading = activeReferences.some((item) => item.upload_status === "uploading");
   // 自由模式输入条内展示的本地上传参考图，取最新一张。
   const uploadedReference = referenceItems.find((item) => item.mode === "free" && item.file);
-
-  useEffect(() => {
-    localStorage.setItem(API_KEY_STORAGE, apiKey);
-  }, [apiKey]);
 
   // 卸载时释放实时生命周期。
   useEffect(() => {
@@ -668,40 +705,42 @@ export function App() {
 
   // 移动端和大屏模式的上行统计并入主画面的统计面板。
   const showStatisticsOnMainStage = isMobileLayout || largeScreen;
+  const statisticsLanguage = environment === XmaxEnvironment.global ? "en" : "zh-CN";
+  const stats = statisticsLabels[statisticsLanguage];
   const cameraFrameGeometry = localStream?.videoTrack?.cameraFrameGeometry;
   const initialCaptureSize = formatVideoResolution(cameraFrameGeometry?.initialRequest);
   const firstFrameCaptureConstraints = formatVideoResolution(cameraFrameGeometry?.requested);
   const localStatisticsPanels = (
     <>
       {cameraFrameGeometry && (
-        <StatisticsPanel label="摄像头首帧" rows={[
-          { label: "首次采集请求", value: initialCaptureSize },
+        <StatisticsPanel label={stats.cameraFirstFrame} rows={[
+          { label: stats.captureRequest, value: initialCaptureSize },
           ...(cameraFrameGeometry.requested && firstFrameCaptureConstraints !== initialCaptureSize
-            ? [{ label: "首帧采集约束", value: firstFrameCaptureConstraints }]
+            ? [{ label: stats.firstFrameConstraints, value: firstFrameCaptureConstraints }]
             : []),
-          { label: "实际采集尺寸", value: formatVideoResolution(cameraFrameGeometry.source) },
-          { label: "裁切保留区域", value: formatVideoResolution(cameraFrameGeometry.crop) },
-          { label: "处理后尺寸", value: formatVideoResolution(cameraFrameGeometry.output) },
+          { label: stats.capturedSize, value: formatVideoResolution(cameraFrameGeometry.source) },
+          { label: stats.croppedSize, value: formatVideoResolution(cameraFrameGeometry.crop) },
+          { label: stats.processedSize, value: formatVideoResolution(cameraFrameGeometry.output) },
         ]} />
       )}
-      <StatisticsPanel className="launchTiming" label="启动耗时统计" rows={[
-        { label: "摄像头授权", value: formatLaunchTiming(launchTiming.cameraMs), title: "含系统授权等待与摄像头硬件启动" },
-        { label: "创建会话", value: formatLaunchTiming(launchTiming.sessionMs) },
-        { label: "RTC 进房", value: formatLaunchTiming(launchTiming.rtcJoinMs), title: "仅统计 RTC 进房调用耗时" },
-        { label: "发布本地流", value: formatLaunchTiming(launchTiming.publishMs) },
-        { label: "首帧到达", value: formatLaunchTiming(launchTiming.firstFrameMs) },
-        { label: "渲染预热", value: formatLaunchTiming(launchTiming.renderWarmupMs), title: "从首帧到开始渐入的耗时" },
-        { label: "完整启动耗时", value: formatLaunchTiming(launchTiming.totalMs), className: "launchTimingTotal" },
+      <StatisticsPanel className="launchTiming" label={stats.startupTiming} rows={[
+        { label: stats.cameraStartup, value: formatLaunchTiming(launchTiming.cameraMs), title: stats.cameraStartupHint },
+        { label: stats.createSession, value: formatLaunchTiming(launchTiming.sessionMs) },
+        { label: stats.joinRtc, value: formatLaunchTiming(launchTiming.rtcJoinMs), title: stats.joinRtcHint },
+        { label: stats.publishLocalStream, value: formatLaunchTiming(launchTiming.publishMs) },
+        { label: stats.firstFrame, value: formatLaunchTiming(launchTiming.firstFrameMs) },
+        { label: stats.renderWarmup, value: formatLaunchTiming(launchTiming.renderWarmupMs), title: stats.renderWarmupHint },
+        { label: stats.totalStartup, value: formatLaunchTiming(launchTiming.totalMs), className: "launchTimingTotal" },
       ]} />
-      <StatisticsPanel label="上行视频统计" rows={[
-        { label: "上行分辨率", value: formatVideoResolution(localVideoStatistics) },
-        { label: "上行编码帧率", value: formatVideoMetric(localVideoStatistics?.encodeFrameRate, "fps") },
-        { label: "上行发送帧率", value: formatVideoMetric(localVideoStatistics?.sendFrameRate, "fps") },
-        { label: "上行码率", value: formatVideoMetric(localVideoStatistics?.bitrateKbps, "kbps") },
+      <StatisticsPanel label={stats.uplinkVideo} rows={[
+        { label: stats.uplinkResolution, value: formatVideoResolution(localVideoStatistics) },
+        { label: stats.encodeFrameRate, value: formatVideoMetric(localVideoStatistics?.encodeFrameRate, "fps") },
+        { label: stats.sendFrameRate, value: formatVideoMetric(localVideoStatistics?.sendFrameRate, "fps") },
+        { label: stats.uplinkBitrate, value: formatVideoMetric(localVideoStatistics?.bitrateKbps, "kbps") },
       ]} />
-      <StatisticsPanel label="上行网络统计" rows={[
-        { label: "上行丢包率", value: formatVideoMetric(localVideoStatistics?.packetLossPercent, "%"), title: "本端 SDK → RTC 云端的上行丢包率，不是本地预览丢包率" },
-        { label: "上行网络质量", value: formatNetworkQuality(networkStatistics?.uplink) },
+      <StatisticsPanel label={stats.uplinkNetwork} rows={[
+        { label: stats.uplinkPacketLoss, value: formatVideoMetric(localVideoStatistics?.packetLossPercent, "%"), title: stats.uplinkPacketLossHint },
+        { label: stats.uplinkQuality, value: formatNetworkQuality(networkStatistics?.uplink, statisticsLanguage) },
       ]} />
     </>
   );
@@ -910,11 +949,20 @@ export function App() {
           {!isMobileLayout && (
             <span className="sessionModel" aria-label="当前模型">{modelDisplayName(model)}</span>
           )}
-          <StatisticsToggle visible={statisticsVisible} onChange={setStatisticsVisible} />
+          <StatisticsToggle visible={statisticsVisible} onChange={setStatisticsVisible} language={statisticsLanguage} />
           <RemoteVolumeControl volume={remoteAudioVolume} disabled={!sessionActive || !realtimeRef.current}
             onChange={handleRemoteVolumeChange} />
           <ResultBeautyControl enabled={beautyEnabled}
             disabled={!remoteStream || busy} onEnabledChange={setBeautyEnabled} />
+          <button
+            type="button"
+            className="softeningButton"
+            aria-pressed={softeningEnabled}
+            disabled={!remoteStream}
+            onClick={() => setSofteningEnabled(enabled => !enabled)}
+          >
+            柔化
+          </button>
           <RecordingControl status={recordingStatus} disabled={stateText !== RealtimeConnectionState.generating}
             onToggle={() => void handleToggleRecording()} />
           <span className="sessionTimer">{formatElapsed(elapsedSeconds)}</span>
@@ -939,7 +987,7 @@ export function App() {
                 />
                 <span className="stageLabel">Local</span>
                 {!isMobileLayout && (
-                  <div className="localStatistics" id="local-statistics" hidden={!statisticsVisible}>
+                  <div className="localStatistics" id="local-statistics" lang={statisticsLanguage} hidden={!statisticsVisible}>
                     {localStatisticsPanels}
                   </div>
                 )}
@@ -948,34 +996,35 @@ export function App() {
           )}
           <div className="stageSlot resultStageSlot">
             <div className="stage">
-              {largeScreen ? (
-                <XmaxRealtimeDualVideo
-                  localTrack={localStream?.videoTrack}
-                  remoteTrack={remoteStream?.videoTrack}
-                  isInteractionEnabled
-                  style={{ width: "100%", height: "100%" }}
-                />
-              ) : remoteStream && (
-                <div className="remoteVideo" key={remoteStream.id}>
+              <div className="remoteVideo" ref={resultVideoRef}>
+                {largeScreen ? (
+                  <XmaxRealtimeDualVideo
+                    localTrack={localStream?.videoTrack}
+                    remoteTrack={remoteStream?.videoTrack}
+                    isInteractionEnabled
+                    style={{ width: "100%", height: "100%" }}
+                  />
+                ) : remoteStream && (
                   <XmaxRealtimeVideo
+                    key={remoteStream.id}
                     track={remoteStream.videoTrack}
                     isInteractionEnabled
                     style={{ width: "100%", height: "100%" }}
                   />
-                </div>
-              )}
+                )}
+              </div>
               {!largeScreen && <span className="stageLabel">Result</span>}
-              <div className="remoteStatistics" id="remote-statistics" hidden={!statisticsVisible}>
+              <div className="remoteStatistics" id="remote-statistics" lang={statisticsLanguage} hidden={!statisticsVisible}>
                 {showStatisticsOnMainStage && localStatisticsPanels}
-                <StatisticsPanel label="下行视频统计" rows={[
-                  { label: "下行分辨率", value: formatVideoResolution(remoteVideoStatistics) },
-                  { label: "下行帧率", value: formatVideoMetric(remoteVideoStatistics?.decodeFrameRate, "fps") },
-                  { label: "下行码率", value: formatVideoMetric(remoteVideoStatistics?.bitrateKbps, "kbps") },
+                <StatisticsPanel label={stats.downlinkVideo} rows={[
+                  { label: stats.downlinkResolution, value: formatVideoResolution(remoteVideoStatistics) },
+                  { label: stats.decodeFrameRate, value: formatVideoMetric(remoteVideoStatistics?.decodeFrameRate, "fps") },
+                  { label: stats.downlinkBitrate, value: formatVideoMetric(remoteVideoStatistics?.bitrateKbps, "kbps") },
                 ]} />
-                <StatisticsPanel label="下行网络与延迟统计" rows={[
-                  { label: "下行丢包率", value: formatVideoMetric(remoteVideoStatistics?.packetLossPercent, "%") },
-                  { label: "下行网络质量", value: formatNetworkQuality(networkStatistics?.downlink), title: "本端所有下行连接的平均网络质量" },
-                  { label: "E2E（RTC 估算）", value: formatVideoMetric(remoteVideoStatistics?.endToEndDelayMs, "ms") },
+                <StatisticsPanel label={stats.downlinkNetwork} rows={[
+                  { label: stats.downlinkPacketLoss, value: formatVideoMetric(remoteVideoStatistics?.packetLossPercent, "%") },
+                  { label: stats.downlinkQuality, value: formatNetworkQuality(networkStatistics?.downlink, statisticsLanguage), title: stats.downlinkQualityHint },
+                  { label: stats.endToEndDelay, value: formatVideoMetric(remoteVideoStatistics?.endToEndDelayMs, "ms") },
                 ]} />
               </div>
               <span className="watermark">✦ Xmax</span>

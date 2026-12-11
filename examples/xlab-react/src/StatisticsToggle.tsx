@@ -1,18 +1,23 @@
+import { statisticsLabels, type StatisticsLanguage } from "./statisticsLabels";
+
 interface StatisticsToggleProps {
   visible: boolean;
   onChange: (visible: boolean) => void;
+  language?: StatisticsLanguage;
 }
 
 /** 只切换统计面板的可见性，不控制采集或日志。 */
-export function StatisticsToggle({ visible, onChange }: StatisticsToggleProps) {
+export function StatisticsToggle({ visible, onChange, language = "zh-CN" }: StatisticsToggleProps) {
+  const labels = statisticsLabels[language];
   return (
     <button
       type="button"
       className={`statisticsToggle${visible ? " active" : ""}`}
-      aria-label="显示统计信息"
+      lang={language}
+      aria-label={labels.showStatistics}
       aria-pressed={visible}
       aria-controls="local-statistics remote-statistics"
-      title={visible ? "隐藏统计信息（采集和日志继续）" : "显示统计信息"}
+      title={visible ? labels.hideStatistics : labels.showStatistics}
       onClick={() => onChange(!visible)}
     >
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
