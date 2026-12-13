@@ -237,10 +237,13 @@ await realtime.close()
 
 <br>
 
-## Example Project
+## Examples
 
-A complete React application is available in
-[`examples/xlab-react`](./examples/xlab-react). It demonstrates camera, image and
+Try XLab in your browser with your Xmax API key.
+
+[**China**](https://trtc-platform.22duck.cn/) · [**Overseas**](https://test-ashburn.xmax.ai/)
+
+The [XLab React example](./examples/xlab-react) demonstrates camera, image and
 video inputs, reference images, touch interaction, statistics, and recording.
 
 <br>
