@@ -73,9 +73,12 @@ export interface MediaControlling extends InteractionControlling {
 
   /**
    * Prepares connection-owned camera resources when the active source is a camera.
+   *
+   * @param measureRtcInitialization - Begins timing initialization and returns its completion callback.
    */
   prepareCameraForConnection(
-    signal: AbortSignal
+    signal: AbortSignal,
+    measureRtcInitialization?: () => () => void
   ): Promise<void>;
 
   /**

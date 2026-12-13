@@ -20,7 +20,7 @@ import type { RealtimeSessionServicing } from "../../Service/Realtime/RealtimeSe
 import { RealtimeVideoTrack } from "../../Service/Realtime/RealtimeVideoTrack";
 import { StreamID } from "../../Stream/StreamID";
 import type { RemoteStreamBinding, StreamControlling } from "../../Stream/StreamControlling";
-import type { RealtimeTiming } from "../../Service/Realtime/RealtimeTiming";
+import { RealtimeStartupStage, type RealtimeTiming } from "../../Service/Realtime/RealtimeTiming";
 import { XmaxRealtimeLifecycleManager } from "./XmaxRealtimeLifecycleManager";
 import { RtcProvider } from "../../Foundation/RTC/RtcProvider";
 
@@ -148,15 +148,16 @@ export class XmaxRealtimeConnectionManager {
   ): Promise<RealtimeMediaStream> {
     const sessionService = this.requireSessionService();
     const streamController = this.dependencies.streamController;
+    const timing = this.dependencies.timing;
 
     // Register the session immediately so failure cleanup can close it.
     options.ensureCurrent();
     this.connectionStartedAt = performance.now();
-    const completeSession = this.dependencies.timing.startSession();
+    timing.recordStage(RealtimeStartupStage.sessionCreation);
+    options.ensureCurrent();
     const session = await sessionService.createSession(options.model);
     this.activeSession = session;
     options.ensureCurrent();
-    completeSession();
 
     const connection = session.connection;
     if (!connection) {
@@ -176,6 +177,8 @@ export class XmaxRealtimeConnectionManager {
     this.credentialController = new AbortController();
 
     // Configure encoding before publication; capture itself does not publish media.
+    timing.recordStage(RealtimeStartupStage.localStreamPreparation);
+    options.ensureCurrent();
     const videoFormat = options.localVideoFormat ?? options.localTrack.videoFormat;
     if (!videoFormat) {
       throw new XmaxError(
@@ -188,7 +191,6 @@ export class XmaxRealtimeConnectionManager {
     options.onVideoEncoderConfigured?.();
     options.ensureCurrent();
 
-    let completePublish: (() => void) | undefined;
     await streamController.connect(
       connection,
       options.includeLocalAudio,
@@ -201,12 +203,18 @@ export class XmaxRealtimeConnectionManager {
         // Warmup overlaps connection; its remaining wait is excluded from join and publication durations.
         await options.beforePublish?.();
         options.ensureCurrent();
-        completePublish = this.dependencies.timing.startPublish();
+        timing.recordStage(RealtimeStartupStage.publication);
+        options.ensureCurrent();
       },
-      () => this.dependencies.timing.startRtcJoin()
+      () => {
+        timing.recordStage(RealtimeStartupStage.roomJoin);
+        options.ensureCurrent();
+        return () => timing.recordStage(RealtimeStartupStage.localStreamPreparation);
+      }
     );
     options.ensureCurrent();
-    completePublish?.();
+    timing.recordStage(RealtimeStartupStage.localStreamPreparation);
+    options.ensureCurrent();
     options.onPublished();
 
     const remoteTrack = new RealtimeVideoTrack({

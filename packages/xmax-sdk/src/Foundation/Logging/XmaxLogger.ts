@@ -98,6 +98,11 @@ export class XmaxLogger {
   static readonly realtime = new XmaxLogger("Realtime");
 
   /**
+   * The generation startup timing logger.
+   */
+  static readonly timing = new XmaxLogger("Timing");
+
+  /**
    * The RTC engine, room, and media-transport logger.
    */
   static readonly rtc = new XmaxLogger("RTC");

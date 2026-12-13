@@ -79,7 +79,7 @@ function formatElapsed(totalSeconds: number): string {
 }
 
 function formatLaunchTiming(milliseconds?: number): string {
-  return milliseconds === undefined ? "—" : `${Math.round(milliseconds)} ms`;
+  return milliseconds === undefined ? "—" : `${milliseconds.toFixed(1)} ms`;
 }
 
 function formatVideoMetric(value: number | undefined, unit: string): string {
@@ -707,29 +707,20 @@ export function App() {
   const showStatisticsOnMainStage = isMobileLayout || largeScreen;
   const statisticsLanguage = environment === XmaxEnvironment.global ? "en" : "zh-CN";
   const stats = statisticsLabels[statisticsLanguage];
-  const cameraFrameGeometry = localStream?.videoTrack?.cameraFrameGeometry;
-  const initialCaptureSize = formatVideoResolution(cameraFrameGeometry?.initialRequest);
-  const firstFrameCaptureConstraints = formatVideoResolution(cameraFrameGeometry?.requested);
   const localStatisticsPanels = (
     <>
-      {cameraFrameGeometry && (
-        <StatisticsPanel label={stats.cameraFirstFrame} rows={[
-          { label: stats.captureRequest, value: initialCaptureSize },
-          ...(cameraFrameGeometry.requested && firstFrameCaptureConstraints !== initialCaptureSize
-            ? [{ label: stats.firstFrameConstraints, value: firstFrameCaptureConstraints }]
-            : []),
-          { label: stats.capturedSize, value: formatVideoResolution(cameraFrameGeometry.source) },
-          { label: stats.croppedSize, value: formatVideoResolution(cameraFrameGeometry.crop) },
-          { label: stats.processedSize, value: formatVideoResolution(cameraFrameGeometry.output) },
-        ]} />
-      )}
       <StatisticsPanel className="launchTiming" label={stats.startupTiming} rows={[
-        { label: stats.cameraStartup, value: formatLaunchTiming(launchTiming.cameraMs), title: stats.cameraStartupHint },
+        ...(launchTiming.previousCleanupMs === undefined ? [] : [
+          { label: stats.previousCleanup, value: formatLaunchTiming(launchTiming.previousCleanupMs) },
+        ]),
         { label: stats.createSession, value: formatLaunchTiming(launchTiming.sessionMs) },
-        { label: stats.joinRtc, value: formatLaunchTiming(launchTiming.rtcJoinMs), title: stats.joinRtcHint },
+        { label: stats.rtcInitialization, value: formatLaunchTiming(launchTiming.rtcInitializationMs) },
+        { label: stats.localStreamPreparation, value: formatLaunchTiming(launchTiming.localStreamPreparationMs) },
+        { label: stats.joinRtc, value: formatLaunchTiming(launchTiming.rtcJoinMs) },
         { label: stats.publishLocalStream, value: formatLaunchTiming(launchTiming.publishMs) },
+        { label: stats.startSignalSubmission, value: formatLaunchTiming(launchTiming.startSignalSubmissionMs) },
+        { label: stats.remoteStreamWait, value: formatLaunchTiming(launchTiming.remoteStreamWaitMs) },
         { label: stats.firstFrame, value: formatLaunchTiming(launchTiming.firstFrameMs) },
-        { label: stats.renderWarmup, value: formatLaunchTiming(launchTiming.renderWarmupMs), title: stats.renderWarmupHint },
         { label: stats.totalStartup, value: formatLaunchTiming(launchTiming.totalMs), className: "launchTimingTotal" },
       ]} />
       <StatisticsPanel label={stats.uplinkVideo} rows={[

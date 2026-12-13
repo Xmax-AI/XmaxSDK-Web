@@ -121,6 +121,8 @@ export class XmaxRealtimeGenerationManager {
    * @param options.signal - The startup cancellation signal.
    * @param options.ensureCurrent - The operation-validity check.
    * @param options.waitUntilRemoteReady - The remote-stream readiness wait.
+   * @param options.onRemoteSubscribed - Records when the result stream is bound.
+   * @param options.onMediaReady - Records when the result stream has satisfied startup confirmation.
    * @param options.context - The generation conditions; omission reuses cached conditions.
    * @param options.restart - Whether to replace the task with a new start message without sending stop;
    * defaults to false.
@@ -138,6 +140,8 @@ export class XmaxRealtimeGenerationManager {
       signal: AbortSignal;
       ensureCurrent: () => void;
       waitUntilRemoteReady: () => Promise<void>;
+      onRemoteSubscribed?: () => void;
+      onMediaReady?: () => void;
       context?: RealtimeContext;
       restart?: boolean;
       targetSize?: RoomEventTargetSize;
@@ -168,6 +172,7 @@ export class XmaxRealtimeGenerationManager {
         mirror: options.mirror ?? false,
         faceRestoration: options.faceRestoration ?? false,
         ...(options.onStartSent && { onStartSent: options.onStartSent }),
+        onRemoteSubscribed: options.onRemoteSubscribed,
         extraParams: options.extraParams,
       });
       await this.awaitConfirmation(
@@ -176,11 +181,15 @@ export class XmaxRealtimeGenerationManager {
       );
       options.ensureCurrent();
       this.currentContext = context;
+      options.onRemoteSubscribed?.();
+      options.ensureCurrent();
 
       // Enable interaction after static-task confirmation so trajectories can produce the first frame.
       if (options.extraParams?.static_generate !== true) {
         await options.waitUntilRemoteReady();
       }
+      options.ensureCurrent();
+      options.onMediaReady?.();
       options.ensureCurrent();
 
       await this.streamController.activateRemoteAudio();

@@ -193,12 +193,18 @@ export class MediaController implements MediaControlling {
 
   /**
    * Starts microphone capture if enabled and gives RTC the camera tracks for publication.
+   *
+   * @param measureRtcInitialization - Begins timing initialization and returns its completion callback.
    */
   async prepareCameraForConnection(
-    signal: AbortSignal
+    signal: AbortSignal,
+    measureRtcInitialization?: () => () => void
   ): Promise<void> {
     if (this.source === "camera") {
-      await this.camera.prepareForConnection(signal);
+      await this.camera.prepareForConnection(
+        signal,
+        measureRtcInitialization
+      );
     }
   }
 

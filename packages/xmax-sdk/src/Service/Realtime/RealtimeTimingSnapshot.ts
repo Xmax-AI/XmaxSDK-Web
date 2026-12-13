@@ -9,23 +9,17 @@
 //
 
 /**
- * Durations for one media startup, in milliseconds; undefined marks unfinished or disabled stages. A new
- * media source resets the snapshot. Failures, closure, and disconnection retain completed values.
- * Preview alone produces no first-frame or total duration; waiting before manually starting generation
- * contributes to the total.
+ * Startup durations for a generation request, in milliseconds.
+ *
+ * A stage is undefined until measured. Repeated visits to a stage contribute to its
+ * accumulated duration. Creating or previewing a local stream precedes this timeline.
  */
 export interface RealtimeTiming {
 
   /**
-   * The time from opening the camera until its stream is created, including permission waits.
+   * The time spent waiting for a previous request to finish cleanup, when applicable.
    */
-  readonly cameraMs?: number;
-
-  /**
-   * The time to confirm camera and microphone permissions, including a displayed permission prompt.
-   * Omitted when permission is denied or the browser cannot observe the decision.
-   */
-  readonly permissionMs?: number;
+  readonly previousCleanupMs?: number;
 
   /**
    * The time spent creating the business session.
@@ -33,8 +27,17 @@ export interface RealtimeTiming {
   readonly sessionMs?: number;
 
   /**
-   * The RTC adapter's room-join duration, excluding message setup, heartbeat startup, warmup waits, and
-   * local publication.
+   * The time spent loading and initializing the RTC adapter.
+   */
+  readonly rtcInitializationMs?: number;
+
+  /**
+   * The time spent preparing local media for publication and configuring generation.
+   */
+  readonly localStreamPreparationMs?: number;
+
+  /**
+   * The time spent in the RTC adapter's room-join call.
    */
   readonly rtcJoinMs?: number;
 
@@ -44,26 +47,28 @@ export interface RealtimeTiming {
   readonly publishMs?: number;
 
   /**
-   * The time from starting generation signaling until the first remote frame is submitted to the
-   * compositor, excluding render warmup.
+   * The time spent submitting the start command through its first successful send.
+   */
+  readonly startSignalSubmissionMs?: number;
+
+  /**
+   * The time from signal submission until the remote stream is ready for presentation.
+   */
+  readonly remoteStreamWaitMs?: number;
+
+  /**
+   * The time from subscribing to the result stream until RTC confirms startup.
    */
   readonly firstFrameMs?: number;
 
   /**
-   * The actual wait from the first remote frame until render warmup completes, excluding fade-in.
-   */
-  readonly renderWarmupMs?: number;
-
-  /**
-   * The elapsed time from opening the camera until remote warmup completes and fade-in starts, not the
-   * sum of the stages.
+   * The elapsed time from the generation request through first-frame readiness or startup failure.
    */
   readonly totalMs?: number;
 }
 
 /**
- * Receives the full snapshot when a stage completes. Browsers without video-frame callbacks approximate
- * the first frame using the playing event.
+ * Receives the full snapshot when a startup stage completes.
  */
 export type RealtimeTimingListener = (
   timing: RealtimeTiming

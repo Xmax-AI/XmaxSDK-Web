@@ -61,6 +61,11 @@ interface GenerationWaiter {
    * Whether generation confirmation is still pending.
    */
   confirmationPending: boolean;
+
+  /**
+   * Reports that the result subscription has been bound.
+   */
+  onRemoteSubscribed?: () => void;
 }
 
 /**
@@ -484,6 +489,7 @@ export class StreamController implements StreamControlling {
    * @param options.mirror - Whether the server mirrors the input; defaults to false.
    * @param options.faceRestoration - Whether to restore the original face; defaults to false.
    * @param options.onStartSent - Runs after start is sent, before generation confirmation.
+   * @param options.onRemoteSubscribed - Reports the result stream binding.
    * @param options.extraParams - Parameters merged into this start message without being retained.
    * @returns A promise that waits for sending and the remote result stream, independently of receipt ACKs.
    * @throws Throws synchronously for an invalid task ID, an unready room, a pending start, or a running
@@ -528,6 +534,7 @@ export class StreamController implements StreamControlling {
       resolve,
       reject,
       confirmationPending: false,
+      onRemoteSubscribed: options.onRemoteSubscribed,
       timeoutTimer: setTimeout(
         () => {
           this.rejectGenerationStart(
@@ -957,6 +964,7 @@ export class StreamController implements StreamControlling {
         });
         if (this.state.generationTaskID === taskID) {
           this.state.activeRemoteStream = stream;
+          waiter.onRemoteSubscribed?.();
           this.notifyRemoteMedia();
         }
       } catch (error) {

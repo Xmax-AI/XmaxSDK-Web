@@ -1,187 +1,154 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RealtimeTiming } from "../src/Service/Realtime/RealtimeTiming";
-import type { RealtimeTiming as RealtimeTimingSnapshot } from "../src/Service/Realtime/RealtimeTimingSnapshot";
+import { RealtimeStartupStage as Stage, RealtimeTiming } from "../src/Service/Realtime/RealtimeTiming";
 import { XmaxLogger, XmaxLoggerOption } from "../src/Foundation/Logging/XmaxLogger";
 import { XmaxEnvironment } from "../src/Core/XmaxEnvironment";
+import { XmaxError, XmaxErrorCode } from "../src/Foundation/Errors/XmaxError";
 
 afterEach(() => {
   XmaxLogger.configure(XmaxLoggerOption.none);
   vi.restoreAllMocks();
 });
 
-describe("RealtimeTiming connection stages", () => {
-  it("keeps first frame separate and completes total only after render warmup", () => {
-    let now = 0;
+describe("RealtimeTiming startup stages", () => {
+  it("accounts for the whole startup and accumulates repeated stages", () => {
+    let now = 100;
     vi.spyOn(performance, "now").mockImplementation(() => now);
-    const timer = new RealtimeTiming();
+    const timing = new RealtimeTiming();
     const listener = vi.fn();
-    timer.setListener(listener);
-    timer.start();
-    now = 500;
-    const firstFrame = timer.startFirstFrame();
-    now = 800;
-    firstFrame();
-    expect(listener).toHaveBeenLastCalledWith({ firstFrameMs: 300 });
-    const warmup = timer.startRenderWarmup();
-    now = 1800;
-    warmup();
-    expect(listener).toHaveBeenLastCalledWith({ firstFrameMs: 300, renderWarmupMs: 1000, totalMs: 1800 });
-    now = 2300;
-    warmup();
-    expect(listener).toHaveBeenLastCalledWith({ firstFrameMs: 300, renderWarmupMs: 1000, totalMs: 1800 });
+    timing.setListener(listener);
+    timing.start(now);
+
+    now += 30;
+    timing.recordStage(Stage.rtcInitialization);
+    now += 60;
+    timing.recordStage(Stage.localStreamPreparation);
+    now += 20;
+    timing.recordStage(Stage.firstFrame);
+    expect(listener).toHaveBeenLastCalledWith({ localStreamPreparationMs: 50, rtcInitializationMs: 60 });
+    const snapshot = listener.mock.calls.at(-1)![0];
+    now += 15;
+    timing.complete(timing.attempt, now);
+    expect(listener).toHaveBeenLastCalledWith({
+      localStreamPreparationMs: 50, rtcInitializationMs: 60, firstFrameMs: 15, totalMs: 125,
+    });
+    expect(Object.isFrozen(snapshot)).toBe(true);
+    expect(snapshot.firstFrameMs).toBeUndefined();
   });
 
-  it("records each stage once without completing the overall launch", () => {
-    let now = 0;
+  it("uses zero first-frame wait if a mounted view submitted a frame before stream readiness", () => {
+    let now = 100;
     vi.spyOn(performance, "now").mockImplementation(() => now);
-    const timer = new RealtimeTiming();
-    const snapshots: RealtimeTimingSnapshot[] = [];
-    timer.setListener(value => { snapshots.push(value); });
-    timer.start();
-    for (const [start, duration] of [
-      [() => timer.startSession(), 120],
-      [() => timer.startRtcJoin(), 350],
-    ] as const) {
-      const complete = start();
-      now += duration;
-      complete();
-      complete();
-    }
-    expect(snapshots.at(-1)).toEqual({ sessionMs: 120, rtcJoinMs: 350 });
-    expect(snapshots).toHaveLength(4);
-    expect(Object.isFrozen(snapshots.at(-1))).toBe(true);
+    const timing = new RealtimeTiming();
+    const listener = vi.fn();
+    timing.setListener(listener);
+    timing.start(now);
+    timing.recordStage(Stage.remoteStreamWait);
+    now = 150;
+    timing.recordStage(Stage.firstFrame);
+    timing.complete(timing.attempt, 130);
+    expect(listener).toHaveBeenLastCalledWith({
+      localStreamPreparationMs: 0, remoteStreamWaitMs: 50, firstFrameMs: 0, totalMs: 50,
+    });
   });
 
-  it("ignores cancelled and previous-cycle completion callbacks", () => {
-    const timer = new RealtimeTiming();
+  it("ignores first-frame completions from cancelled and previous attempts", () => {
+    const timing = new RealtimeTiming();
     const listener = vi.fn();
-    timer.setListener(listener);
-    timer.start();
-    const completeJoin = timer.startRtcJoin();
-    const completeSession = timer.startSession();
-    const completeWarmup = timer.startRenderWarmup();
-    timer.cancel();
-    completeJoin();
-    completeWarmup();
-    expect(listener).toHaveBeenCalledTimes(2);
-    timer.start();
-    completeSession();
+    timing.setListener(listener);
+    timing.start(performance.now());
+    const stale = timing.attempt;
+    timing.cancel();
+    timing.complete(stale, performance.now());
+    timing.start(performance.now());
+    timing.complete(stale, performance.now());
     expect(listener).toHaveBeenCalledTimes(3);
     expect(listener).toHaveBeenLastCalledWith({});
   });
 });
 
 describe("RealtimeTiming console summary", () => {
-  it("logs one completed summary at info level without a timing listener", () => {
-    XmaxLogger.configure(XmaxLoggerOption.performance);
-    const info = vi.spyOn(console, "info").mockImplementation(() => {});
-    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
-    let now = 0;
-    vi.spyOn(performance, "now").mockImplementation(() => now);
-    const timing = new RealtimeTiming();
-    timing.startCamera()();
-
-    for (const [start, duration] of [
-      [() => timing.startSession(), 120],
-      [() => timing.startRtcJoin(), 350],
-      [() => timing.startPublish(), 0],
-      [() => timing.startFirstFrame(), 400],
-    ] as const) {
-      const complete = start();
-      now += duration;
-      complete();
-    }
-    expect(info).not.toHaveBeenCalled();
-
-    const completeWarmup = timing.startRenderWarmup();
-    now += 750;
-    completeWarmup();
-    expect(info).toHaveBeenCalledOnce();
-    expect(info.mock.calls[0]!.at(-1)).toContain([
-      "实时生成启动耗时 (Realtime Generation Startup Timing)",
-      "└─ 总耗时：1620.0 ms",
-      "   ├─ 摄像头启动：0.0 ms",
-      "   ├─ 媒体授权：—",
-      "   ├─ 创建会话：120.0 ms",
-      "   ├─ RTC 进房：350.0 ms",
-      "   ├─ 发布本地流：0.0 ms",
-      "   ├─ 首帧到达：400.0 ms",
-      "   └─ 渲染预热：750.0 ms",
-    ].join("\n"));
-    expect(debug).not.toHaveBeenCalled();
-
-    // 重复的视图通知、回放和取消均不重复打印成功汇总。
-    completeWarmup();
-    timing.setListener(vi.fn());
-    timing.cancel();
-    completeWarmup();
-    expect(info).toHaveBeenCalledOnce();
-  });
-
-  it("localizes stage names and includes permission duration", () => {
+  it("logs one localized success summary with measured stages only", () => {
     XmaxLogger.configure(XmaxLoggerOption.performance, XmaxEnvironment.global);
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     let now = 100;
     vi.spyOn(performance, "now").mockImplementation(() => now);
     const timing = new RealtimeTiming();
-    timing.start();
-    const completePermission = timing.startPermission();
-    now += 50.25;
-    completePermission();
-    timing.startFirstFrame()();
-    const completeWarmup = timing.startRenderWarmup();
-    now += 750;
-    completeWarmup();
+    timing.start(now);
+    const attempt = timing.attempt;
 
-    const message = info.mock.calls[0]!.at(-1);
-    expect(message).toContain("Total Duration: 800.3 ms");
-    expect(message).toContain("Camera Startup: —");
-    expect(message).toContain("Media Permission: 50.3 ms");
-    expect(message).toContain("RTC Room Join: —");
-    expect(message).toContain("First Frame Arrival: 0.0 ms");
-    expect(message).toContain("Render Warmup: 750.0 ms");
-    expect(message).not.toContain("总耗时：");
+    timing.recordStage(Stage.rtcInitialization);
+    now += 120;
+    timing.recordStage(Stage.startSignalSubmission);
+    now += 20;
+    timing.recordStage(Stage.remoteStreamWait);
+    now += 350;
+    timing.recordStage(Stage.firstFrame);
+    now += 200;
+    timing.complete(attempt, now);
+    timing.complete(attempt, now);
+    expect(info).toHaveBeenCalledOnce();
+    expect(info.mock.calls[0]!.at(-1)).toContain([
+      "Realtime Generation Startup Timing",
+      "├─ Total: 690.0 ms",
+      "├─ Local Stream Preparation: 0.0 ms",
+      "├─ RTC Initialization: 120.0 ms",
+      "├─ Start Signal Submission: 20.0 ms",
+      "├─ Remote Stream Wait: 350.0 ms",
+      "└─ First Frame Wait: 200.0 ms",
+    ].join("\n"));
   });
 
-  it.each([XmaxLoggerOption.none, XmaxLoggerOption.business])("keeps callbacks independent of disabled performance logs (%s)", options => {
+  it("records the active stage and error for a failed attempt", () => {
+    XmaxLogger.configure(XmaxLoggerOption.performance);
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const timing = new RealtimeTiming();
+    const listener = vi.fn();
+    timing.setListener(listener);
+    timing.start(now);
+    timing.recordStage(Stage.roomJoin);
+    now = 250;
+    const error = new XmaxError(XmaxErrorCode.rtcError, "Join failed");
+    timing.fail(error);
+    timing.fail(error);
+    expect(listener).toHaveBeenLastCalledWith({ localStreamPreparationMs: 0, rtcJoinMs: 250, totalMs: 250 });
+    expect(info).toHaveBeenCalledOnce();
+    expect(info.mock.calls[0]!.at(-1)).toContain([
+      "实时生成启动未完成耗时",
+      "├─ 已耗时：250.0 ms",
+      "├─ 停留阶段：RTC 入房",
+      "├─ 准备本地流：0.0 ms",
+      "├─ RTC 入房：250.0 ms",
+      "└─ 失败原因：RTC_ERROR Join failed",
+    ].join("\n"));
+  });
+
+  it.each([XmaxLoggerOption.none, XmaxLoggerOption.business])("publishes snapshots when performance logging is disabled (%s)", options => {
     XmaxLogger.configure(options);
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const timing = new RealtimeTiming();
     const listener = vi.fn();
     timing.setListener(listener);
-    timing.start();
-    timing.startFirstFrame()();
-    timing.startRenderWarmup()();
-
+    timing.start(performance.now());
+    timing.recordStage(Stage.firstFrame);
+    timing.complete(timing.attempt, performance.now());
     expect(listener).toHaveBeenLastCalledWith({
-      firstFrameMs: expect.any(Number),
-      renderWarmupMs: expect.any(Number),
-      totalMs: expect.any(Number),
+      localStreamPreparationMs: expect.any(Number), firstFrameMs: expect.any(Number), totalMs: expect.any(Number),
     });
     expect(info).not.toHaveBeenCalled();
   });
 
-  it("does not log cancelled or stale completions and resets for the next media source", () => {
+  it("retains completed stages after cancellation without logging a failure", () => {
     XmaxLogger.configure(XmaxLoggerOption.performance);
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const timing = new RealtimeTiming();
-    timing.start();
-    timing.startFirstFrame()();
-    const staleWarmup = timing.startRenderWarmup();
-    timing.cancel();
-    staleWarmup();
+    const listener = vi.fn();
+    timing.setListener(listener);
+    timing.start(performance.now());
+    timing.recordStage(Stage.roomJoin);
+    timing.fail(new XmaxError(XmaxErrorCode.cancelled, "Cancelled"));
+    expect(listener).toHaveBeenLastCalledWith({ localStreamPreparationMs: expect.any(Number) });
     expect(info).not.toHaveBeenCalled();
-
-    timing.start();
-    staleWarmup();
-    expect(info).not.toHaveBeenCalled();
-    timing.startFirstFrame()();
-    timing.startRenderWarmup()();
-    expect(info).toHaveBeenCalledOnce();
-
-    timing.start();
-    timing.startFirstFrame()();
-    timing.startRenderWarmup()();
-    expect(info).toHaveBeenCalledTimes(2);
   });
 });

@@ -333,9 +333,12 @@ export class CameraController implements CameraControlling {
 
   /**
    * Prepares the browser tracks for RTC publication, starting microphone input only on connection.
+   *
+   * @param measureRtcInitialization - Begins timing initialization and returns its completion callback.
    */
   async prepareForConnection(
-    signal: AbortSignal
+    signal: AbortSignal,
+    measureRtcInitialization?: () => () => void
   ): Promise<void> {
     const videoTrack = this.activeTrack?.mediaStreamTrack;
     const rtc = this.rtcManager;
@@ -364,10 +367,12 @@ export class CameraController implements CameraControlling {
       this.microphone
     );
     this.rtcPrepared = true;
+    const completeRtcInitialization = measureRtcInitialization?.();
     await rtc.initialize();
     if (signal.aborted) {
       throw new XmaxError(XmaxErrorCode.cancelled, "Camera publication preparation cancelled");
     }
+    completeRtcInitialization?.();
     await rtc.setExternalMediaTracks({ videoTrack, audioTrack: this.microphone, source: "camera" });
   }
 

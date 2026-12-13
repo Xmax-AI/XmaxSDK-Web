@@ -99,7 +99,7 @@ class CameraControllingStub implements CameraControlling {
   previewReadyHandler?: CameraPreviewReadyHandler;
   waitForCameraWarmup = vi.fn(async (_signal: AbortSignal): Promise<void> => {});
   setLocalMediaFrameListener = vi.fn(async (..._args: Parameters<CameraControlling["setLocalMediaFrameListener"]>) => {});
-  async prepareForConnection(): Promise<void> {}
+  async prepareForConnection(..._args: Parameters<CameraControlling["prepareForConnection"]>): Promise<void> {}
   async releaseConnectionMedia(): Promise<void> {}
   updateVideoFormat = vi.fn(async (format: RealtimeVideoFormat): Promise<void> => {
     this.currentTrack?.updateVideoFormat(format);
@@ -1944,7 +1944,7 @@ describe("XmaxRealtimeManager local image", () => {
       const generating = s.manager.startGeneration({ localStream: local, context: testContext });
       await vi.waitFor(() => expect(s.stream.beginCalls).toHaveLength(1));
       expect(s.stream.beginCalls[0]).toMatchObject({ mirror: false, videoFormat: options.videoFormat });
-      expect(s.stream.beginCalls[0]!.onStartSent).toBeUndefined();
+      await s.stream.beginCalls[0]!.onStartSent?.();
       s.stream.confirmationDeferreds[0]!.resolve();
       await generating;
       await s.manager.stopLocalCameraStream();
@@ -2509,17 +2509,20 @@ describe("XmaxRealtimeManager launch timing", () => {
     }
     await vi.waitFor(() => expect(snapshots.at(-1)?.publishMs).toBe(25));
     await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(1));
+    await stream.beginCalls[0]!.onStartSent?.();
+    stream.beginCalls[0]!.onRemoteSubscribed?.();
+    now += 100;
     stream.confirmationDeferreds[0]!.resolve();
     const remote = await pending;
-    now += 100;
-    VideoRenderRegistry.binding(remote.videoTrack!)!.frameDisplayHandler!();
-    expect(snapshots.at(-1)?.totalMs).toBeUndefined();
+    const completed = snapshots.at(-1);
+    expect(completed).toEqual({
+      localStreamPreparationMs: Math.max(0, validationMs - 150),
+      sessionMs: 150, rtcJoinMs: 0, publishMs: 25, startSignalSubmissionMs: 0, remoteStreamWaitMs: 0,
+      firstFrameMs: 100, totalMs: Math.max(150, validationMs) + 25 + 100,
+    });
     now += 1000;
     VideoRenderRegistry.binding(remote.videoTrack!)!.renderWarmupCompletedHandler!();
-    expect(snapshots.at(-1)).toEqual({
-      cameraMs: 50, sessionMs: 150, rtcJoinMs: 0, publishMs: 25, firstFrameMs: 100,
-      renderWarmupMs: 1000, totalMs: 50 + Math.max(150, validationMs) + 25 + 100 + 1000,
-    });
+    expect(snapshots.at(-1)).toBe(completed);
     await manager.close();
   });
 
@@ -2530,7 +2533,7 @@ describe("XmaxRealtimeManager launch timing", () => {
     const ready = makeDeferred<void>();
     camera.waitForCameraWarmup.mockReturnValue(ready.promise);
     const localStream = await manager.createLocalCameraStream(cameraOptions);
-    const pending = manager.connect(localStream);
+    const pending = manager.startGeneration({ localStream, context: testContext });
     const rejected = expect(pending).rejects.toMatchObject({ code: XmaxErrorCode.cancelled });
     await vi.waitFor(() => expect(stream.connectCalls).toHaveLength(1));
     const closing = manager.close();
@@ -2541,58 +2544,7 @@ describe("XmaxRealtimeManager launch timing", () => {
     expect(snapshots.at(-1)?.totalMs).toBeUndefined();
   });
 
-  it("系统弹出授权请求时统计用户授权耗时", async () => {
-    let now = 0;
-    vi.spyOn(performance, "now").mockImplementation(() => now);
-    const cameraStatus = {
-      state: "prompt" as string,
-      onchange: null as (() => void) | null,
-    };
-    vi.stubGlobal("navigator", {
-      permissions: { query: vi.fn(async () => cameraStatus) },
-    });
-    try {
-      const { manager, camera } = makeManager();
-      const snapshots: RealtimeTiming[] = [];
-      await manager.setTimingListener((timing) => snapshots.push(timing));
-      const originalCreate = camera.createLocalCameraStream.bind(camera);
-      vi.spyOn(camera, "createLocalCameraStream").mockImplementation(async (options) => {
-        // 用户在系统弹窗上停留 800ms 后点击允许；不触发 onchange，
-        // 模拟 Safari 只能靠重新查询发现授权决定。
-        now = 800;
-        cameraStatus.state = "granted";
-        return originalCreate(options);
-      });
-
-      await manager.createLocalCameraStream(cameraOptions);
-      expect(snapshots.at(-1)?.cameraMs).toBe(800);
-      await vi.waitFor(() => expect(snapshots.at(-1)?.permissionMs).toBe(800));
-      await manager.close();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("浏览器已授权时授权耗时立即完成", async () => {
-    vi.stubGlobal("navigator", {
-      permissions: {
-        query: vi.fn(async () => ({ state: "granted", onchange: null })),
-      },
-    });
-    try {
-      const { manager } = makeManager();
-      const snapshots: RealtimeTiming[] = [];
-      await manager.setTimingListener((timing) => snapshots.push(timing));
-      await manager.createLocalCameraStream(cameraOptions);
-      expect(snapshots.at(-1)?.cameraMs).toEqual(expect.any(Number));
-      expect(snapshots.at(-1)?.permissionMs).toEqual(expect.any(Number));
-      await manager.close();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("分阶段回调：会话和进房分别计时，编码只计入实际总耗时", async () => {
+  it("excludes preview and app wait and accounts for initialization, encoding, signaling, and first frame", async () => {
     let now = 100;
     vi.spyOn(performance, "now").mockImplementation(() => now);
     const { manager, camera, session, stream } = makeManager();
@@ -2605,6 +2557,13 @@ describe("XmaxRealtimeManager launch timing", () => {
       now += 250;
       return createCamera(options);
     });
+    vi.spyOn(camera, "prepareForConnection").mockImplementation(async (_signal, measureRtcInitialization) => {
+      now += 10;
+      const completeInitialization = measureRtcInitialization?.();
+      now += 70;
+      completeInitialization?.();
+      now += 20;
+    });
     vi.spyOn(session, "createSession").mockImplementation(async () => {
       now += 120;
       return session.session;
@@ -2615,34 +2574,37 @@ describe("XmaxRealtimeManager launch timing", () => {
       now += 350;
       ensureActive();
       completeRtcJoin?.();
+      now += 15;
       await beforePublish?.();
       ensureActive();
+      now += 25;
     });
 
     const localStream = await manager.createLocalCameraStream(cameraOptions);
+    now += 700;
+    expect(snapshots).toEqual([{}]);
     const pending = manager.startGeneration({ localStream, context: testContext });
     await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(1));
+    now += 40;
+    await stream.beginCalls[0]!.onStartSent?.();
+    now += 100;
+    stream.beginCalls[0]!.onRemoteSubscribed?.();
+
+    const startupStages = {
+      localStreamPreparationMs: 75, rtcInitializationMs: 70, sessionMs: 120, rtcJoinMs: 350,
+      publishMs: 25, startSignalSubmissionMs: 40, remoteStreamWaitMs: 100,
+    };
+    expect(snapshots.at(-1)).toEqual(startupStages);
+    now += 400;
     stream.confirmationDeferreds[0]!.resolve();
     const remote = await pending;
-
-    expect(snapshots).toEqual(expect.arrayContaining([
-      { cameraMs: 250 },
-      { cameraMs: 250, sessionMs: 120 },
-      { cameraMs: 250, sessionMs: 120, rtcJoinMs: 350 },
-    ]));
-    const publishedTiming = { cameraMs: 250, sessionMs: 120, rtcJoinMs: 350, publishMs: 0 };
-    expect(snapshots.at(-1)).toEqual(publishedTiming);
-    const onFrame = VideoRenderRegistry.binding(remote.videoTrack!)!.frameDisplayHandler!;
-    now = 1250;
-    onFrame();
-    expect(snapshots.at(-1)).toEqual({ ...publishedTiming, firstFrameMs: 400 });
+    const completed = { ...startupStages, firstFrameMs: 400, totalMs: 1180 };
+    expect(snapshots.at(-1)).toEqual(completed);
     expect(Object.isFrozen(snapshots.at(-1))).toBe(true);
 
-    now = 1500;
-    onFrame();
-    now = 2250;
+    now += 1000;
     VideoRenderRegistry.binding(remote.videoTrack!)!.renderWarmupCompletedHandler!();
-    expect(snapshots.at(-1)).toEqual({ ...publishedTiming, firstFrameMs: 400, renderWarmupMs: 1000, totalMs: 2150 });
+    expect(snapshots.at(-1)).toEqual(completed);
     const reportCount = snapshots.length;
     await manager.startGeneration({ localStream, context: new RealtimeContext({ prompt: "updated" }) });
     expect(snapshots).toHaveLength(reportCount);
@@ -2663,33 +2625,33 @@ describe("XmaxRealtimeManager launch timing", () => {
     await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(1));
     stream.confirmationDeferreds[0]!.resolve();
     const remote = await pending;
-    const oldFrame = VideoRenderRegistry.binding(remote.videoTrack!)!.frameDisplayHandler!;
+    const oldFrame = VideoRenderRegistry.binding(remote.videoTrack!)!.frameDisplayHandler;
     const partial = listener.mock.calls.at(-1)![0];
     await manager.close();
-    oldFrame();
+    oldFrame?.();
     expect(listener.mock.calls.at(-1)![0]).toBe(partial);
     expect(partial.firstFrameMs).toBeUndefined();
 
     listener.mockClear();
     await manager.createLocalCameraStream(cameraOptions);
     expect(listener.mock.calls[0]![0]).toEqual({});
-    oldFrame();
-    expect(listener).toHaveBeenCalledTimes(2);
-    expect(listener.mock.calls[1]![0]).toEqual({ cameraMs: expect.any(Number) });
+    oldFrame?.();
+    expect(listener).toHaveBeenCalledOnce();
     await manager.close();
   });
 
-  it("预热未启用时仍分别记录会话、进房和发布", async () => {
+  it("starts no generation timeline when connecting separately", async () => {
     const { manager } = makeManager();
     const listener = vi.fn();
     await manager.setTimingListener(listener);
     const localStream = await manager.createLocalCameraStream({ ...cameraOptions, warmupMs: 0 });
     await manager.connect(localStream);
-    expect(listener.mock.calls.at(-1)![0]).toEqual({ cameraMs: expect.any(Number), sessionMs: expect.any(Number), rtcJoinMs: expect.any(Number), publishMs: expect.any(Number) });
+    expect(listener).toHaveBeenCalledOnce();
+    expect(listener).toHaveBeenLastCalledWith({});
     await manager.close();
   });
 
-  it.each(["session", "encoding", "publish"])("%s 失败时只保留已完成子阶段", async stage => {
+  it.each(["session", "encoding", "publish"])("records the elapsed time and active stage for a %s failure", async stage => {
     const { manager, session, stream } = makeManager();
     const listener = vi.fn();
     await manager.setTimingListener(listener);
@@ -2709,28 +2671,32 @@ describe("XmaxRealtimeManager launch timing", () => {
       });
     }
 
-    await expect(manager.connect(localStream)).rejects.toThrow("stage failed");
+    await expect(manager.startGeneration({ localStream, context: testContext })).rejects.toThrow("stage failed");
     const snapshot = listener.mock.calls.at(-1)![0];
-    expect(snapshot.publishMs).toBeUndefined();
-    expect(snapshot.totalMs).toBeUndefined();
-    if (stage === "session") {
-      expect(snapshot).toEqual({ cameraMs: expect.any(Number) });
-    } else if (stage === "encoding") {
-      expect(snapshot).toEqual({ cameraMs: expect.any(Number), sessionMs: expect.any(Number) });
+    expect(snapshot).toMatchObject({
+      localStreamPreparationMs: expect.any(Number), sessionMs: expect.any(Number), totalMs: expect.any(Number),
+    });
+    if (stage === "publish") {
+      expect(snapshot).toMatchObject({ rtcJoinMs: expect.any(Number), publishMs: expect.any(Number) });
     } else {
-      expect(snapshot).toEqual({ cameraMs: expect.any(Number), sessionMs: expect.any(Number), rtcJoinMs: expect.any(Number) });
+      expect(snapshot.rtcJoinMs).toBeUndefined();
+      expect(snapshot.publishMs).toBeUndefined();
     }
+    expect(snapshot.firstFrameMs).toBeUndefined();
     await manager.close();
   });
 
-  it("进房失败时不提交进房和总耗时", async () => {
+  it("includes join time in a failed startup snapshot", async () => {
     const { manager, stream } = makeManager();
     const listener = vi.fn();
     await manager.setTimingListener(listener);
     const localStream = await manager.createLocalCameraStream(cameraOptions);
     stream.failConnect = new XmaxError(XmaxErrorCode.rtcError, "join failed");
     await expect(manager.startGeneration({ localStream, context: testContext })).rejects.toThrow("join failed");
-    expect(listener.mock.calls.at(-1)![0]).toEqual({ cameraMs: expect.any(Number), sessionMs: expect.any(Number) });
+    expect(listener).toHaveBeenLastCalledWith({
+      localStreamPreparationMs: expect.any(Number), sessionMs: expect.any(Number),
+      rtcJoinMs: expect.any(Number), totalMs: expect.any(Number),
+    });
     await manager.close();
   });
 
@@ -2749,17 +2715,24 @@ describe("XmaxRealtimeManager launch timing", () => {
     stream.confirmationDeferreds[0]!.resolve();
     await stopping;
     await rejected;
-    expect(listener.mock.calls.at(-1)![0]).toEqual({ cameraMs: expect.any(Number), sessionMs: expect.any(Number), rtcJoinMs: expect.any(Number), publishMs: expect.any(Number) });
+    const snapshot = listener.mock.calls.at(-1)![0];
+    expect(snapshot.sessionMs).toBeUndefined();
+    expect(snapshot.firstFrameMs).toBeUndefined();
+    expect(snapshot.totalMs).toBeUndefined();
     await manager.close();
   });
 
-  it.each([false, true])("监听器抛错不影响相机和连接（异步：%s）", async (asyncListener) => {
-    const { manager } = makeManager();
+  it.each([false, true])("isolates timing listener failures (async: %s)", async (asyncListener) => {
+    const { manager, stream } = makeManager();
     const fail = () => { throw new Error("observer failed"); };
     await manager.setTimingListener(asyncListener ? async () => fail() : fail);
     const localStream = await manager.createLocalCameraStream(cameraOptions);
-    await manager.connect(localStream);
-    expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.connected);
+    const pending = manager.startGeneration({ localStream, context: testContext });
+    await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(1));
+    stream.confirmationDeferreds[0]!.resolve();
+    const remote = await pending;
+    completeRenderWarmup(remote);
+    await vi.waitFor(() => expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.generating));
     await manager.close();
   });
 });

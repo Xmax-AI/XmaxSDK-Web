@@ -95,6 +95,11 @@ export interface StreamGenerationOptions {
   onStartSent?: () => Promise<void>;
 
   /**
+   * Reports when the subscribed result stream is bound.
+   */
+  onRemoteSubscribed?: () => void;
+
+  /**
    * Parameters merged into this message without being retained.
    */
   extraParams?: RealtimeExtraParams;
@@ -194,6 +199,7 @@ export interface StreamControlling {
    * @param options.mirror - Whether the server mirrors the input; defaults to false.
    * @param options.faceRestoration - Whether to restore the original face; defaults to false.
    * @param options.onStartSent - Runs after start is sent, before generation confirmation.
+   * @param options.onRemoteSubscribed - Reports the result stream binding.
    * @param options.extraParams - Parameters merged into this start message without being retained.
    * @returns A promise resolved after sending start and result video publication and subscription;
    * receipt ACKs do not gate the result. It rejects on media timeout, cancellation, or send failure.

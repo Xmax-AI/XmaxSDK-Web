@@ -103,16 +103,6 @@ export interface XmaxRealtimeBindings {
   clearRemoteVideoStatistics(): void;
 
   /**
-   * Reports that the remote view submitted its first frame.
-   */
-  onFrameDisplayed(): void;
-
-  /**
-   * Completes timing for the remote view's warmup.
-   */
-  onRenderWarmupCompleted(): void;
-
-  /**
    * Commits generation presentation after the view completes warmup.
    */
   completeGenerationPresentation(): Promise<void>;
@@ -349,9 +339,7 @@ export class XmaxRealtimeFactory {
       ),
     });
     const renderController = new RenderController({
-      onFrameDisplayed: () => bindings.onFrameDisplayed(),
       onRenderWarmupCompleted: () => {
-        bindings.onRenderWarmupCompleted();
         void bindings.completeGenerationPresentation().catch(error => errorManager.report(error));
       },
     });
@@ -381,6 +369,7 @@ export class XmaxRealtimeFactory {
 
     lifecycleManager = new XmaxRealtimeLifecycleManager({
       errorManager,
+      timing,
       onStateChanged: state => {
         if (state.connectionState === RealtimeConnectionState.generating && state.sessionID) {
           connectionManager.startHeartbeat(state.sessionID);

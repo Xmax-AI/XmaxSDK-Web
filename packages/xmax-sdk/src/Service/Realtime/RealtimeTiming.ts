@@ -8,22 +8,88 @@
 //  Copyright (c) 2026 XMAX.AI PTE. LTD.
 //
 
+import { XmaxError, XmaxErrorCode } from "../../Foundation/Errors/XmaxError";
+import { XmaxLogger, XmaxLoggerOption } from "../../Foundation/Logging/XmaxLogger";
 import type {
   RealtimeTiming as RealtimeTimingSnapshot,
   RealtimeTimingListener,
 } from "./RealtimeTimingSnapshot";
-import { XmaxLogger, XmaxLoggerOption } from "../../Foundation/Logging/XmaxLogger";
 
 /**
- * Observes a media source's initial startup and logs performance after render warmup. Does not commit
- * lifecycle state or control generation waits.
+ * The startup stages and their corresponding statistics fields.
+ */
+export enum RealtimeStartupStage {
+
+  /**
+   * Waits for a preceding startup request to finish cleaning up.
+   */
+  previousCleanup = "previousCleanupMs",
+
+  /**
+   * Creates the service session and obtains RTC credentials.
+   */
+  sessionCreation = "sessionMs",
+
+  /**
+   * Loads and initializes the RTC adapter.
+   */
+  rtcInitialization = "rtcInitializationMs",
+
+  /**
+   * Prepares media, encoding, and generation settings.
+   */
+  localStreamPreparation = "localStreamPreparationMs",
+
+  /**
+   * Joins the RTC room.
+   */
+  roomJoin = "rtcJoinMs",
+
+  /**
+   * Publishes the prepared local tracks.
+   */
+  publication = "publishMs",
+
+  /**
+   * Submits the generation start command.
+   */
+  startSignalSubmission = "startSignalSubmissionMs",
+
+  /**
+   * Waits for the remote stream to become ready.
+   */
+  remoteStreamWait = "remoteStreamWaitMs",
+
+  /**
+   * Waits for the result stream to confirm RTC media readiness.
+   */
+  firstFrame = "firstFrameMs",
+}
+
+/**
+ * The localized names used in startup performance logs.
+ */
+const stageLabels: Record<RealtimeStartupStage, readonly [string, string]> = {
+  [RealtimeStartupStage.previousCleanup]: ["等待上一轮清理", "Previous Request Cleanup"],
+  [RealtimeStartupStage.sessionCreation]: ["创建会话", "Session Creation"],
+  [RealtimeStartupStage.rtcInitialization]: ["初始化 RTC", "RTC Initialization"],
+  [RealtimeStartupStage.localStreamPreparation]: ["准备本地流", "Local Stream Preparation"],
+  [RealtimeStartupStage.roomJoin]: ["RTC 入房", "RTC Room Join"],
+  [RealtimeStartupStage.publication]: ["发布本地流", "Local Stream Publication"],
+  [RealtimeStartupStage.startSignalSubmission]: ["提交开始信令", "Start Signal Submission"],
+  [RealtimeStartupStage.remoteStreamWait]: ["等待远端流", "Remote Stream Wait"],
+  [RealtimeStartupStage.firstFrame]: ["等待首帧", "First Frame Wait"],
+};
+
+/**
+ * Records consecutive stages and reports the outcome of a generation startup.
  *
  * @internal
  */
 export class RealtimeTiming {
 
   /**
-   * The immutable startup timing snapshot.
+   * The most recent immutable timing snapshot.
    */
   private snapshot: RealtimeTimingSnapshot = Object.freeze({});
 
@@ -33,22 +99,36 @@ export class RealtimeTiming {
   private listener?: RealtimeTimingListener;
 
   /**
-   * The revision identifying the current measurement cycle.
+   * The revision used to reject first-frame callbacks from previous attempts.
    */
   private sequence = 0;
 
   /**
-   * Whether the current cycle still accepts measurements.
+   * The current stage, which is cleared when the attempt stops.
    */
-  private active = false;
+  private activeStage?: RealtimeStartupStage;
 
   /**
-   * The startup origin on the monotonic clock, in milliseconds.
+   * The request's origin on the monotonic clock, in milliseconds.
    */
   private startedAt = 0;
 
   /**
-   * Sets the listener and immediately replays the snapshot; undefined removes it.
+   * The current stage's origin on the monotonic clock, in milliseconds.
+   */
+  private stageStartedAt = 0;
+
+  /**
+   * The identity of the active startup attempt.
+   */
+  get attempt(): number | undefined {
+    return this.activeStage === undefined ? undefined : this.sequence;
+  }
+
+  /**
+   * Sets the listener and immediately replays the snapshot.
+   *
+   * @param listener - The observer, or undefined to remove it.
    */
   setListener(
     listener?: RealtimeTimingListener
@@ -58,189 +138,194 @@ export class RealtimeTiming {
   }
 
   /**
-   * Resets startup timing and returns a one-shot camera-creation completion callback.
+   * Starts a timeline at the generation request's entry point.
+   *
+   * @param startedAt - The request's timestamp in milliseconds on the performance clock.
    */
-  startCamera(): () => void {
-    this.start();
-    return this.measure(
-      "cameraMs",
-      this.startedAt
-    );
-  }
-
-  /**
-   * Starts a new measurement cycle. Non-camera sources do not record camera duration.
-   */
-  start(): void {
+  start(
+    startedAt: number
+  ): void {
     this.sequence += 1;
-    this.active = true;
-    this.startedAt = performance.now();
+    this.activeStage = RealtimeStartupStage.localStreamPreparation;
+    this.stageStartedAt = startedAt;
+    this.startedAt = startedAt;
     this.snapshot = Object.freeze({});
-
     this.notify();
   }
 
   /**
-   * Starts measuring media-permission confirmation and returns its completion callback.
+   * Ends the previous stage and begins the next at the same timestamp.
+   *
+   * @param stage - The next stage to measure.
    */
-  startPermission(): () => void {
-    return this.measure(
-      "permissionMs",
-      performance.now()
-    );
-  }
-
-  /**
-   * Starts timing session creation.
-   */
-  startSession(): () => void {
-    return this.measure(
-      "sessionMs",
-      performance.now()
-    );
-  }
-
-  /**
-   * Starts timing the RTC adapter's room-join call.
-   */
-  startRtcJoin(): () => void {
-    return this.measure(
-      "rtcJoinMs",
-      performance.now()
-    );
-  }
-
-  /**
-   * Starts timing local publication and returns its completion callback.
-   */
-  startPublish(): () => void {
-    return this.measure(
-      "publishMs",
-      performance.now()
-    );
-  }
-
-  /**
-   * Starts waiting for the first remote frame submitted to the compositor, excluding render warmup.
-   */
-  startFirstFrame(): () => void {
-    return this.measure(
-      "firstFrameMs",
-      performance.now()
-    );
-  }
-
-  /**
-   * Starts render warmup after the first frame and records warmup and total duration when completed,
-   * excluding fade-in.
-   */
-  startRenderWarmup(): () => void {
-    return this.measure(
-      "renderWarmupMs",
-      performance.now()
-    );
-  }
-
-  /**
-   * Freezes completed values and invalidates pending callbacks until the next media source.
-   */
-  cancel(): void {
-    this.active = false;
-    this.sequence += 1;
-  }
-
-  /**
-   * Creates a one-shot callback ignored after cycle invalidation or stage completion.
-   */
-  private measure(
-    key: Exclude<keyof RealtimeTimingSnapshot, "totalMs">,
-    startedAt: number,
-  ): () => void {
-    const sequence = this.sequence;
-    return () => {
-      if (!this.active || sequence !== this.sequence || this.snapshot[key] !== undefined) {
-        return;
-      }
-
-      const now = performance.now();
-      this.snapshot = Object.freeze({
-        ...this.snapshot,
-        [key]: now - startedAt,
-        ...(key === "renderWarmupMs" ? { totalMs: now - this.startedAt } : {}),
-      });
-
-      if (key === "renderWarmupMs") {
-        const snapshot = this.snapshot;
-        XmaxLogger.realtime.info(
-          () => this.format(snapshot),
-          XmaxLoggerOption.performance
-        );
-      }
-
-      this.notify();
-    };
-  }
-
-  /**
-   * Formats the startup snapshot, using placeholders for incomplete or disabled stages.
-   */
-  private format(
-    snapshot: RealtimeTimingSnapshot
-  ): string {
-    const stages = [
-      [XmaxLogger.localized(
-        "摄像头启动：",
-        "Camera Startup: "
-      ), snapshot.cameraMs],
-      [XmaxLogger.localized(
-        "媒体授权：",
-        "Media Permission: "
-      ), snapshot.permissionMs],
-      [XmaxLogger.localized(
-        "创建会话：",
-        "Session Creation: "
-      ), snapshot.sessionMs],
-      [XmaxLogger.localized(
-        "RTC 进房：",
-        "RTC Room Join: "
-      ), snapshot.rtcJoinMs],
-      [XmaxLogger.localized(
-        "发布本地流：",
-        "Local Stream Publication: "
-      ), snapshot.publishMs],
-      [XmaxLogger.localized(
-        "首帧到达：",
-        "First Frame Arrival: "
-      ), snapshot.firstFrameMs],
-      [XmaxLogger.localized(
-        "渲染预热：",
-        "Render Warmup: "
-      ), snapshot.renderWarmupMs],
-    ] as const;
-
-    return [
-      "实时生成启动耗时 (Realtime Generation Startup Timing)",
-      `└─ ${XmaxLogger.localized("总耗时：", "Total Duration: ")}${this.duration(snapshot.totalMs)}`,
-      ...stages.map((
-        [label, duration],
-        index
-      ) =>
-        `   ${index === stages.length - 1 ? "└─" : "├─"} ${label}${this.duration(duration)}`,
-      ),
-    ].join("\n");
-  }
-
-  /**
-   * Formats milliseconds to one decimal place, using a placeholder for missing or invalid values.
-   */
-  private duration(
-    milliseconds?: number
-  ): string {
-    if (milliseconds === undefined || !Number.isFinite(milliseconds) || milliseconds < 0) {
-      return "—";
+  recordStage(
+    stage: RealtimeStartupStage
+  ): void {
+    if (this.activeStage === undefined || stage === this.activeStage) {
+      return;
     }
 
-    return `${milliseconds.toFixed(1)} ms`;
+    const now = performance.now();
+    this.accumulate(
+      this.activeStage,
+      now
+    );
+    this.activeStage = stage;
+    this.stageStartedAt = now;
+    this.notify();
+  }
+
+  /**
+   * Completes the active attempt when RTC confirms the result stream.
+   *
+   * @param attempt - The identity captured when the task started.
+   * @param firstFrameAt - The media readiness timestamp on the performance clock.
+   */
+  complete(
+    attempt: number | undefined,
+    firstFrameAt: number
+  ): void {
+    if (attempt !== undefined && attempt === this.attempt) {
+      this.finish(
+        undefined,
+        Math.max(firstFrameAt, this.stageStartedAt)
+      );
+    }
+  }
+
+  /**
+   * Captures the last stage and elapsed time when the lifecycle reports startup failure.
+   *
+   * @param error - The failure that ended startup.
+   */
+  fail(
+    error: XmaxError
+  ): void {
+    if (error.code === XmaxErrorCode.cancelled) {
+      this.cancel();
+      return;
+    }
+    this.finish(error);
+  }
+
+  /**
+   * Cancels the current timeline and retains completed stages for inspection.
+   */
+  cancel(): void {
+    this.activeStage = undefined;
+  }
+
+  /**
+   * Clears the timing from an obsolete local media source.
+   */
+  reset(): void {
+    this.cancel();
+    if (Object.keys(this.snapshot).length > 0) {
+      this.snapshot = Object.freeze({});
+      this.notify();
+    }
+  }
+
+  /**
+   * Records the last stage, freezes the total, and outputs the timing summary.
+   */
+  private finish(
+    error?: XmaxError,
+    now = performance.now()
+  ): void {
+    const stage = this.activeStage;
+    if (stage === undefined) {
+      return;
+    }
+
+    this.accumulate(
+      stage,
+      now
+    );
+    const snapshot = Object.freeze({
+      ...this.snapshot,
+      totalMs: now - this.startedAt,
+    });
+    this.snapshot = snapshot;
+    this.activeStage = undefined;
+
+    XmaxLogger.timing.info(
+      () => this.format(
+        snapshot,
+        error,
+        stage
+      ),
+      XmaxLoggerOption.performance
+    );
+    this.notify();
+  }
+
+  /**
+   * Adds elapsed time to the stage's previous visits.
+   */
+  private accumulate(
+    stage: RealtimeStartupStage,
+    now: number
+  ): void {
+    this.snapshot = Object.freeze({
+      ...this.snapshot,
+      [stage]: (this.snapshot[stage] ?? 0) + (now - this.stageStartedAt),
+    });
+  }
+
+  /**
+   * Formats the elapsed time, measured stages, and any startup failure.
+   */
+  private format(
+    snapshot: RealtimeTimingSnapshot & { readonly totalMs: number },
+    error: XmaxError | undefined,
+    stage: RealtimeStartupStage
+  ): string {
+    const title = error
+      ? XmaxLogger.localized(
+        "实时生成启动未完成耗时",
+        "Incomplete Realtime Generation Startup Timing"
+      )
+      : XmaxLogger.localized(
+        "实时生成启动耗时",
+        "Realtime Generation Startup Timing"
+      );
+    const separator = XmaxLogger.localized(
+      "：",
+      ": "
+    );
+    const total = error
+      ? XmaxLogger.localized(
+        "已耗时",
+        "Elapsed"
+      )
+      : XmaxLogger.localized(
+        "总耗时",
+        "Total"
+      );
+    const rows = [`${total}${separator}${snapshot.totalMs.toFixed(1)} ms`];
+
+    if (error) {
+      const pending = XmaxLogger.localized(
+        "停留阶段",
+        "Pending Stage"
+      );
+      rows.push(`${pending}${separator}${XmaxLogger.localized(...stageLabels[stage])}`);
+    }
+    for (const [key, duration] of Object.entries(snapshot) as [keyof RealtimeTimingSnapshot, number][]) {
+      if (key !== "totalMs") {
+        rows.push(`${XmaxLogger.localized(...stageLabels[key])}${separator}${duration.toFixed(1)} ms`);
+      }
+    }
+    if (error) {
+      const reason = XmaxLogger.localized(
+        "失败原因",
+        "Failure Reason"
+      );
+      rows.push(`${reason}${separator}${error.code} ${error.message}`);
+    }
+
+    return [title, ...rows.map((row, index) => `${index === rows.length - 1 ? "└─" : "├─"} ${row}`)].join("\n");
   }
 
   /**
@@ -248,10 +333,9 @@ export class RealtimeTiming {
    */
   private notify(): void {
     try {
-      // Asynchronous observer failures must not affect the media lifecycle.
       void Promise.resolve(this.listener?.(this.snapshot)).catch(() => { });
     } catch {
-      // Synchronous observer failures are isolated as well.
+      // Observer failures do not affect the media lifecycle.
     }
   }
 }

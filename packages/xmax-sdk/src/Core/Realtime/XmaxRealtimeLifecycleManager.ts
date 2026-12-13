@@ -15,6 +15,7 @@ import {
   RealtimeState,
   type RealtimeStateListener,
 } from "../../Service/Realtime/RealtimeState";
+import type { RealtimeTiming } from "../../Service/Realtime/RealtimeTiming";
 import type { XmaxRealtimeErrorManager } from "./XmaxRealtimeErrorManager";
 
 /**
@@ -319,6 +320,11 @@ export class XmaxRealtimeLifecycleManager {
   private readonly errorManager: XmaxRealtimeErrorManager;
 
   /**
+   * The timing observer for admitted generation starts.
+   */
+  private readonly timing?: RealtimeTiming;
+
+  /**
    * The callback that releases resources for a termination scope.
    */
   private readonly cleanup: RealtimeCleanupHandler;
@@ -358,6 +364,7 @@ export class XmaxRealtimeLifecycleManager {
   constructor(
     options: {
       errorManager: XmaxRealtimeErrorManager;
+      timing?: RealtimeTiming;
       cleanup: RealtimeCleanupHandler;
       onStateChanged?: (
         state: RealtimeState
@@ -365,6 +372,7 @@ export class XmaxRealtimeLifecycleManager {
     }
   ) {
     this.errorManager = options.errorManager;
+    this.timing = options.timing;
     this.cleanup = options.cleanup;
     this.onStateChanged = options.onStateChanged;
   }
@@ -404,6 +412,7 @@ export class XmaxRealtimeLifecycleManager {
    * @param kind - The operation kind.
    * @param failureScope - The automatic failure cleanup scope; omission only reports failures.
    * @param body - The operation body, which validates its lease across asynchronous boundaries.
+   * @param startupStartedAt - The time the app requested generation, captured on the monotonic clock.
    * @returns The operation result.
    * @throws Rejects with invalidConfiguration if another operation or termination is active.
    */
@@ -413,6 +422,7 @@ export class XmaxRealtimeLifecycleManager {
     body: (
       token: RealtimeOperationToken
     ) => Promise<Value>,
+    startupStartedAt?: number
   ): Promise<Value> {
     if (this.termination || this.activeOperation) {
       const error = new XmaxError(
@@ -432,7 +442,17 @@ export class XmaxRealtimeLifecycleManager {
         : kind;
 
     const lease = new OperationLease(failureScope);
-    const resultPromise = (async () => body(lease))();
+    const timing = operationKind === RealtimeOperationKind.generation || operationKind === RealtimeOperationKind.generationRestart
+      ? this.timing
+      : undefined;
+    const resultPromise = timing && startupStartedAt !== undefined
+      ? Promise.resolve().then(() => {
+        lease.ensureCurrent();
+        timing.start(startupStartedAt);
+        lease.ensureCurrent();
+        return body(lease);
+      })
+      : (async () => body(lease))();
     const operation: Operation = {
       id: `op-${(operationSequence += 1)}`,
       kind: operationKind,
@@ -450,6 +470,13 @@ export class XmaxRealtimeLifecycleManager {
       this.finish(operation);
       return value;
     } catch (error) {
+      if (timing && lease.isCurrent) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          timing.cancel();
+        } else {
+          timing.fail(XmaxError.from(error));
+        }
+      }
       return this.handleFailure(
         error,
         operation
@@ -705,6 +732,12 @@ export class XmaxRealtimeLifecycleManager {
       origin.lease.invalidate(error);
       origin.terminationTask = pending.task;
       pending.waitForOperations.push(() => origin.completion);
+    }
+
+    if (pending.error) {
+      this.timing?.fail(pending.error);
+    } else {
+      this.timing?.cancel();
     }
 
     await this.setState(

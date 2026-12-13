@@ -209,11 +209,10 @@ export interface XmaxRealtimeManaging {
   ): Promise<void>;
 
   /**
-   * Observes startup durations, replaying the snapshot immediately and after each completed stage. A new
-   * media source resets timing; failure or termination freezes completed stages. Condition updates do
-   * not reset it. First-frame timing requires an SDK video view and does not block startGeneration.
+   * Observes generation startup durations, replaying the snapshot immediately and after each completed stage.
+   * Timing starts with a new generation request, and condition updates reuse the current snapshot.
    * Undefined removes the listener; observer failures do not affect generation. Performance logging
-   * independently emits one console.info summary after render warmup.
+   * independently emits a summary after first-frame readiness or startup failure.
    */
   setTimingListener(
     listener?: RealtimeTimingListener

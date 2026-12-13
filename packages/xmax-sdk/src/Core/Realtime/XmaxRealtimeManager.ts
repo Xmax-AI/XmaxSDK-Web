@@ -11,7 +11,6 @@
 import { XmaxError, XmaxErrorCode } from "../../Foundation/Errors/XmaxError";
 import { XmaxLogger } from "../../Foundation/Logging/XmaxLogger";
 import { alignedVideoSize } from "../../Foundation/Media/Video/VideoSize";
-import { watchMediaPermissionPrompt } from "../../Foundation/Permissions/MediaPermissionWatch";
 import { RtcProvider } from "../../Foundation/RTC/RtcProvider";
 import { snapshotExtraParams, type RealtimeExtraParams } from "../../Service/Realtime/RealtimeExtraParams";
 import type { RealtimeNetworkQuality, RealtimeNetworkQualityListener } from "../../Service/Realtime/RealtimeNetworkQuality";
@@ -57,7 +56,7 @@ import {
   type RealtimeCleanupResult,
   type RealtimeOperationToken,
 } from "./XmaxRealtimeLifecycleManager";
-import { RealtimeTiming } from "../../Service/Realtime/RealtimeTiming";
+import { RealtimeStartupStage, RealtimeTiming } from "../../Service/Realtime/RealtimeTiming";
 import type { RealtimeTimingListener } from "../../Service/Realtime/RealtimeTimingSnapshot";
 import type { XmaxRealtimeManaging } from "./XmaxRealtimeManaging";
 import { cameraFormatSize, type RealtimeCameraFormat } from "../../Service/Realtime/RealtimeCameraFormat";
@@ -175,21 +174,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
   private readonly timing = new RealtimeTiming();
 
   /**
-   * The callback ending first-frame timing when a remote frame is submitted for display.
-   */
-  private remoteFrameDisplayHandler?: () => void;
-
-  /**
-   * The callback recording completed render warmup and presentation readiness.
-   */
-  private remoteRenderWarmupCompletedHandler?: () => void;
-
-  /**
-   * The disposer for media-permission observation.
-   */
-  private permissionWatchDispose?: () => void;
-
-  /**
    * The latest local-video statistics snapshot.
    */
   private localVideoStatistics?: UplinkVideoStatistics;
@@ -304,8 +288,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       this.timing,
       {
         clearRemoteVideoStatistics: () => this.clearRemoteVideoStatistics(),
-        onFrameDisplayed: () => this.remoteFrameDisplayHandler?.(),
-        onRenderWarmupCompleted: () => this.remoteRenderWarmupCompletedHandler?.(),
         completeGenerationPresentation: () => this.completeGenerationPresentation(),
         remoteAudioVolume: () => this.storedRemoteAudioVolume,
         onHeartbeatFailure: (
@@ -975,32 +957,14 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
         );
         token.ensureCurrent();
 
-        const completeCamera = this.timing.startCamera();
+        this.timing.reset();
         this.clearVideoStatistics();
 
-        // Observe permission decisions independently from camera startup.
-        // Microphone permission may be requested during connection; retain observation until capture stops.
-        this.disposePermissionWatch();
-        const permissionWatch = await watchMediaPermissionPrompt(microphone.kind !== "disabled");
-        if (permissionWatch) {
-          const completePermission = this.timing.startPermission();
-          void permissionWatch.decided.then(() => completePermission()).catch(() => { });
-          this.permissionWatchDispose = permissionWatch.dispose;
-        }
-
-        let stream: RealtimeMediaStream;
-        try {
-          token.ensureCurrent();
-          stream = await this.mediaController.createLocalCameraStream(cameraOptions, token.signal);
-        } catch (error) {
-          this.disposePermissionWatch();
-          this.timing.cancel();
-          throw error;
-        }
+        token.ensureCurrent();
+        const stream = await this.mediaController.createLocalCameraStream(cameraOptions, token.signal);
 
         token.ensureCurrent();
         this.updateResolvedMediaVideoFormat(stream.videoTrack?.videoFormat);
-        completeCamera();
 
         // Local readiness requires a valid frame and a bound preview.
         this.mediaController.setCameraPreviewReadyHandler((isCurrent) => {
@@ -1031,7 +995,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       async (token) => {
         this.mediaController.ensureNoLocalSource();
         token.setFailureScope(RealtimeTerminationScope.all);
-        this.timing.start();
+        this.timing.reset();
         this.clearVideoStatistics();
 
         // Unlock playback before awaiting network or RTC initialization to preserve the user gesture.
@@ -1065,7 +1029,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       async token => {
         this.mediaController.ensureNoLocalSource();
         token.setFailureScope(RealtimeTerminationScope.all);
-        this.timing.start();
+        this.timing.reset();
         this.clearVideoStatistics();
 
         const stream = await this.mediaController.createLocalImageStream(
@@ -1107,7 +1071,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
         );
         token.setFailureScope(RealtimeTerminationScope.all);
         token.ensureCurrent();
-        this.timing.start();
+        this.timing.reset();
         this.clearVideoStatistics();
 
         await this.mediaController.prepareSource(() => token.ensureCurrent());
@@ -1156,14 +1120,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
         );
       }
     );
-  }
-
-  /**
-   * Disposes media-permission observation when no longer needed.
-   */
-  private disposePermissionWatch(): void {
-    this.permissionWatchDispose?.();
-    this.permissionWatchDispose = undefined;
   }
 
   /**
@@ -1370,7 +1326,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       async (token) => {
         this.timing.cancel();
         this.clearVideoStatistics();
-        this.disposePermissionWatch();
         await this.mediaController.stopLocalCameraStream();
         token.ensureCurrent();
         this.updateResolvedMediaVideoFormat(undefined);
@@ -1482,6 +1437,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       extraParams?: RealtimeExtraParams;
     }
   ): Promise<RealtimeMediaStream> {
+    const startedAt = performance.now();
     const extraParams = snapshotExtraParams(options.extraParams);
     return this.lifecycleManager.run(
       RealtimeOperationKind.generation,
@@ -1532,6 +1488,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           extraParams,
         );
       },
+      startedAt
     );
   }
 
@@ -1545,6 +1502,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       extraParams?: RealtimeExtraParams;
     } = {}
   ): Promise<RealtimeMediaStream> {
+    const startedAt = performance.now();
     const extraParams = snapshotExtraParams(options.extraParams);
     return this.lifecycleManager.run(
       RealtimeOperationKind.generationRestart,
@@ -1567,6 +1525,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           extraParams,
         );
       },
+      startedAt
     );
   }
 
@@ -1840,7 +1799,17 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           initialQuality.level
         )
         : initialQuality?.baseline;
-      await this.mediaController.prepareCameraForConnection(token.signal);
+      await this.mediaController.prepareCameraForConnection(
+        token.signal,
+        () => {
+          this.timing.recordStage(RealtimeStartupStage.rtcInitialization);
+          token.ensureCurrent();
+          return () => {
+            this.timing.recordStage(RealtimeStartupStage.localStreamPreparation);
+            token.ensureCurrent();
+          };
+        }
+      );
       token.ensureCurrent();
       const remote = await this.connectionManager.connect({
         localTrack,
@@ -1952,16 +1921,14 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       initialLevel
     );
 
-    const completeFirstFrame = this.timing.startFirstFrame();
-    this.remoteRenderWarmupCompletedHandler = undefined;
-    this.remoteFrameDisplayHandler = () => {
-      if (!token.signal.aborted) {
-        completeFirstFrame();
-        this.remoteRenderWarmupCompletedHandler ??= this.timing.startRenderWarmup();
-      }
-    };
+    const startupAttempt = this.timing.attempt;
+    let signalSent = false;
+    let remoteSubscribed = false;
+    let mediaReadyAt = 0;
     this.renderController.prepareForGeneration();
 
+    this.timing.recordStage(RealtimeStartupStage.startSignalSubmission);
+    token.ensureCurrent();
     const taskID = await this.generationManager.start({
       videoFormat,
       ...this.resolveGenerationFormat(videoFormat),
@@ -1971,15 +1938,35 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
         REMOTE_FIRST_FRAME_TIMEOUT_MS,
         token.signal,
       ),
+      onRemoteSubscribed: () => {
+        token.ensureCurrent();
+        if (remoteSubscribed) {
+          return;
+        }
+        remoteSubscribed = true;
+        if (signalSent) {
+          this.timing.recordStage(RealtimeStartupStage.firstFrame);
+        }
+      },
+      onMediaReady: () => {
+        mediaReadyAt = performance.now();
+      },
       context,
       restart,
       targetSize,
       faceRestoration,
-      onStartSent: this.mediaController.source === "localVideo" ? async () => {
+      onStartSent: async () => {
         token.ensureCurrent();
-        await this.mediaController.startLocalVideo(token.signal);
+        signalSent = true;
+        this.timing.recordStage(
+          remoteSubscribed ? RealtimeStartupStage.firstFrame : RealtimeStartupStage.remoteStreamWait
+        );
         token.ensureCurrent();
-      } : undefined,
+        if (this.mediaController.source === "localVideo") {
+          await this.mediaController.startLocalVideo(token.signal);
+          token.ensureCurrent();
+        }
+      },
       extraParams,
     });
 
@@ -2012,6 +1999,10 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       initialLevel
     );
 
+    this.timing.complete(
+      startupAttempt,
+      mediaReadyAt
+    );
     return this.connectionManager.makeRemoteStream();
   }
 
@@ -2057,8 +2048,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
     this.mediaController.setExternalAudioPublished(false);
     this.mediaController.pauseLocalVideo();
     this.timing.cancel();
-    this.remoteFrameDisplayHandler = undefined;
-    this.remoteRenderWarmupCompletedHandler = undefined;
     this.clearVideoStatistics();
 
     this.connectionManager.clearRemoteMedia();
@@ -2073,7 +2062,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       await this.setRemoteMediaFrameListener(undefined);
       await this.renderController.closeBeauty();
       this.updateResolvedMediaVideoFormat(undefined);
-      this.disposePermissionWatch();
       try {
         await this.mediaController.stopLocalStream();
       } catch (error) {

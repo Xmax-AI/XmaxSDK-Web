@@ -83,9 +83,12 @@ export interface CameraControlling {
 
   /**
    * Prepares SDK-owned camera and microphone tracks for the connection.
+   *
+   * @param measureRtcInitialization - Begins timing initialization and returns its completion callback.
    */
   prepareForConnection(
-    signal: AbortSignal
+    signal: AbortSignal,
+    measureRtcInitialization?: () => () => void
   ): Promise<void>;
 
   /**
