@@ -24,7 +24,7 @@ import {
 } from "@xmaxai/web-sdk";
 import { XmaxRealtimeDualVideo, XmaxRealtimeVideo } from "@xmaxai/web-sdk/react";
 import { formatNetworkQuality } from "./formatNetworkQuality";
-import { createRef, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createRef, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { EXAMPLE_MODES, faceRestorationForMode, type ExampleModeKey } from "./presets";
 import { ReferenceLibrary, type ReferenceItem } from "./ReferenceLibrary";
 import { ReferenceList } from "./ReferenceList";
@@ -32,7 +32,6 @@ import { RemoteVolumeControl } from "./RemoteVolumeControl";
 import { StatisticsToggle } from "./StatisticsToggle";
 import { statisticsLabels } from "./statisticsLabels";
 import { ResultBeautyControl, ResultBeautyPanel } from "./ResultBeautyControl";
-import { useResultSoftening } from "./useResultSoftening";
 import { StatisticsPanel } from "./StatisticsPanel";
 import { compressReferenceImage } from "./compressReferenceImage";
 import { CameraPresetPicker } from "./CameraPresetPicker";
@@ -45,6 +44,9 @@ import type { RecordingResult } from "./recording/recordingMessages";
 
 const API_KEY_STORAGE = "xmax.xlab.apiKey";
 const CAMERA_ROTATIONS = [0, 90, 180, 270] as const satisfies readonly CameraRotation[];
+const environment = import.meta.env.MODE === "china" ? XmaxEnvironment.china : XmaxEnvironment.global;
+const statisticsLanguage = environment === XmaxEnvironment.global ? "en" : "zh-CN";
+const stats = statisticsLabels[statisticsLanguage];
 
 function useStoredValue<T extends string>(
   key: string,
@@ -94,17 +96,13 @@ function formatVideoResolution(statistics?: UplinkVideoStatistics): string {
 
 export function App() {
   const [apiKey, setApiKey] = useStoredValue(API_KEY_STORAGE, stored => stored ?? "");
-  const [environment, setEnvironment] = useStoredValue(
-    "xmax.xlab.environment",
-    stored => Object.values(XmaxEnvironment).find(option => option === stored) ?? XmaxEnvironment.china,
-  );
   const [model, setModel] = useStoredValue(
     "xmax.xlab.model",
     stored => Object.values(RealtimeModel).find(option => option === stored) ?? RealtimeModel.x2_2,
   );
   const [provider, setProvider] = useStoredValue(
     "xmax.xlab.provider",
-    stored => Object.values(RtcProvider).find(option => option === stored) ?? RtcProvider.agora,
+    stored => Object.values(RtcProvider).find(option => option === stored) ?? RtcProvider.vertc,
   );
   const [cameraPreset, setCameraPreset] = useState<RealtimeCameraFormat>(() =>
     window.matchMedia("(max-width: 720px)").matches
@@ -133,7 +131,6 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [remoteAudioVolume, setRemoteAudioVolume] = useState(0);
   const [beautyEnabled, setBeautyEnabled] = useState(false);
-  const [softeningEnabled, setSofteningEnabled] = useState(false);
   const [beautySettings, setBeautySettings] = useState<Required<RealtimeVideoBeautyOptions>>({
     smoothness: 0.3,
     lightening: 0.2,
@@ -164,12 +161,6 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const wechatRef = useRef<HTMLDivElement>(null);
   const keyFieldRef = useRef<HTMLDivElement>(null);
-  const resultVideoRef = useRef<HTMLDivElement>(null);
-  const handleSofteningError = useCallback((message: string) => {
-    setSofteningEnabled(false);
-    setErrorText(message);
-  }, []);
-  useResultSoftening(resultVideoRef, softeningEnabled, remoteStream?.id, largeScreen, handleSofteningError);
   // 各分类拥有独立且常驻的列表节点，原生滚动位置不会随切换互相覆盖。
   const [presetRowRefs] = useState(() => ({
     charx: createRef<HTMLDivElement>(),
@@ -245,7 +236,7 @@ export function App() {
           loggerOptions: XmaxLoggerOption.all,
         }),
       ),
-    [apiKey, environment],
+    [apiKey],
   );
 
   const clientRef = useRef(client);
@@ -705,8 +696,6 @@ export function App() {
 
   // 移动端和大屏模式的上行统计并入主画面的统计面板。
   const showStatisticsOnMainStage = isMobileLayout || largeScreen;
-  const statisticsLanguage = environment === XmaxEnvironment.global ? "en" : "zh-CN";
-  const stats = statisticsLabels[statisticsLanguage];
   const localStatisticsPanels = (
     <>
       <StatisticsPanel className="launchTiming" label={stats.startupTiming} rows={[
@@ -772,16 +761,6 @@ export function App() {
                 strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="m6 9 6 6 6-6" />
               </svg>
-            </div>
-            <div className="environmentPicker" role="group" aria-label="Service region">
-              <button type="button" aria-pressed={environment === XmaxEnvironment.china}
-                disabled={busy || sessionActive} onClick={() => setEnvironment(XmaxEnvironment.china)}>
-                China
-              </button>
-              <button type="button" aria-pressed={environment === XmaxEnvironment.global}
-                disabled={busy || sessionActive} onClick={() => setEnvironment(XmaxEnvironment.global)}>
-                Overseas
-              </button>
             </div>
             <div className="keyEntry" ref={keyFieldRef}>
               <button
@@ -945,15 +924,6 @@ export function App() {
             onChange={handleRemoteVolumeChange} />
           <ResultBeautyControl enabled={beautyEnabled}
             disabled={!remoteStream || busy} onEnabledChange={setBeautyEnabled} />
-          <button
-            type="button"
-            className="softeningButton"
-            aria-pressed={softeningEnabled}
-            disabled={!remoteStream}
-            onClick={() => setSofteningEnabled(enabled => !enabled)}
-          >
-            柔化
-          </button>
           <RecordingControl status={recordingStatus} disabled={stateText !== RealtimeConnectionState.generating}
             onToggle={() => void handleToggleRecording()} />
           <span className="sessionTimer">{formatElapsed(elapsedSeconds)}</span>
@@ -987,7 +957,7 @@ export function App() {
           )}
           <div className="stageSlot resultStageSlot">
             <div className="stage">
-              <div className="remoteVideo" ref={resultVideoRef}>
+              <div className="remoteVideo">
                 {largeScreen ? (
                   <XmaxRealtimeDualVideo
                     localTrack={localStream?.videoTrack}

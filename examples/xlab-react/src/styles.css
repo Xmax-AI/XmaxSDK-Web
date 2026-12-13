@@ -116,8 +116,7 @@ button:disabled,
 }
 
 .keyButton,
-.rtcModelSelect,
-.environmentPicker {
+.rtcModelSelect {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -172,35 +171,6 @@ button:disabled,
   pointer-events: none;
 }
 
-.environmentPicker {
-  flex-shrink: 0;
-  width: auto;
-  gap: 2px;
-  padding: 2px;
-}
-
-.environmentPicker > button {
-  align-self: stretch;
-  padding: 0 10px;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.environmentPicker > button:not(:disabled):hover,
-.environmentPicker > button[aria-pressed="true"] {
-  background: #eef1ff;
-  color: var(--accent);
-}
-
-.environmentPicker > button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
 .keyButton.filled {
   width: auto;
   max-width: 320px;
@@ -223,8 +193,7 @@ button:disabled,
 }
 
 .keyButton:not(:disabled):hover,
-.rtcModelSelect:not(:disabled):hover,
-.environmentPicker:has(> button:not(:disabled)):hover {
+.rtcModelSelect:not(:disabled):hover {
   border-color: #c9ced6;
   box-shadow:
     0 2px 4px rgba(16, 24, 40, 0.1),
@@ -594,7 +563,6 @@ button:disabled,
 
 .remoteVolumeButton,
 .recordingButton,
-.softeningButton,
 .sessionModel,
 .sessionTimer {
   border: 1px solid #e2e5ea;
@@ -847,8 +815,7 @@ button:disabled,
   .resultBeautyPanel { animation: none; }
 }
 
-.recordingButton,
-.softeningButton {
+.recordingButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -868,14 +835,7 @@ button:disabled,
   background: linear-gradient(180deg, #fff 0%, #fff0ee 100%);
 }
 
-.softeningButton[aria-pressed="true"] {
-  color: var(--accent);
-  border-color: #cbd3ff;
-  background: #eef0ff;
-}
-
-.recordingButton:disabled,
-.softeningButton:disabled {
+.recordingButton:disabled {
   opacity: 0.55;
 }
 
@@ -883,8 +843,7 @@ button:disabled,
   cursor: wait;
 }
 
-.recordingButton:focus-visible,
-.softeningButton:focus-visible {
+.recordingButton:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -1098,14 +1057,6 @@ button:disabled,
 .remoteVideo {
   position: absolute;
   inset: 0;
-}
-
-.resultSofteningCanvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
 }
 
 .stageLabel {
@@ -1906,12 +1857,6 @@ button:disabled,
 
   .recordingButton span {
     display: none;
-  }
-
-  .softeningButton {
-    height: 30px;
-    padding: 0 8px;
-    font-size: 12px;
   }
 
   .remoteVolumeButton,

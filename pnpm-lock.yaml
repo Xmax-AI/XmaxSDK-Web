@@ -45,9 +45,6 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^4.3.4
         version: 4.7.0(vite@5.4.21(@types/node@22.20.3))
-      '@webgpu/types':
-        specifier: ^0.1.74
-        version: 0.1.74
       typescript:
         specifier: ~5.6.3
         version: 5.6.3
@@ -715,9 +712,6 @@ packages:
 
   '@volcengine/rtc@4.69.3':
     resolution: {integrity: sha512-FaQ+GiBESW0+o4Hd80rEdEW8CPzYp3X1kSiN6caxnsl+4rBt8E8qVoiDHFDIsD6AT8U4qrE7i1rCJXKQ7wHjaw==}
-
-  '@webgpu/types@0.1.74':
-    resolution: {integrity: sha512-lgiI4hbuLcI9unnm2cL/tvCaQU45dp0xcLWJh5uB/9MBGvIA4F8XIk7nSiBeg+K4xWGYwgZKn80LmERI5CxoTA==}
 
   acorn@8.18.0:
     resolution: {integrity: sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==}
@@ -1837,8 +1831,6 @@ snapshots:
   '@volcengine/rtc@4.69.3':
     dependencies:
       eventemitter3: 4.0.7
-
-  '@webgpu/types@0.1.74': {}
 
   acorn@8.18.0: {}
 
