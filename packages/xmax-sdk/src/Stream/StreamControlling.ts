@@ -201,8 +201,8 @@ export interface StreamControlling {
    * @param options.onStartSent - Runs after start is sent, before generation confirmation.
    * @param options.onRemoteSubscribed - Reports the result stream binding.
    * @param options.extraParams - Parameters merged into this start message without being retained.
-   * @returns A promise resolved after sending start and result video publication and subscription;
-   * receipt ACKs do not gate the result. It rejects on media timeout, cancellation, or send failure.
+   * @returns A promise resolved after sending start and binding the result video subscription.
+   * Receipt ACKs do not gate the result.
    * @throws Throws synchronously for an invalid task ID, an unready room, a pending start, or a running
    * task without restart. The returned promise rejects if sending fails or confirmation times out.
    */

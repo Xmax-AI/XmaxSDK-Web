@@ -103,11 +103,6 @@ export interface XmaxRealtimeBindings {
   clearRemoteVideoStatistics(): void;
 
   /**
-   * Commits generation presentation after the view completes warmup.
-   */
-  completeGenerationPresentation(): Promise<void>;
-
-  /**
    * Reads the current remote playback volume, from 0 to 1.
    */
   remoteAudioVolume(): number;
@@ -338,11 +333,7 @@ export class XmaxRealtimeFactory {
         points
       ),
     });
-    const renderController = new RenderController({
-      onRenderWarmupCompleted: () => {
-        void bindings.completeGenerationPresentation().catch(error => errorManager.report(error));
-      },
-    });
+    const renderController = new RenderController();
     connectionManager = new XmaxRealtimeConnectionManager({
       provider: options.provider,
       sessionService,

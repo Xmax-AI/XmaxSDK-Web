@@ -426,8 +426,8 @@ export interface XmaxRealtimeManaging {
    * Connects if needed and starts generation.
    *
    * Updates conditions when generation is already active. The first task requires a context;
-   * later calls may reuse cached conditions. Mount the returned remote stream in an SDK video view;
-   * generating is entered only after the first frame and render warmup.
+   * later calls may reuse cached conditions. The state enters generating after RTC confirms the
+   * result stream.
    *
    * RTC control messages retry in the background until acknowledged or their six-second retry budget
    * ends. Missing ACKs do not delay this operation or change generation and rendering readiness.
@@ -438,8 +438,7 @@ export interface XmaxRealtimeManaging {
    * active tasks through change_condition.
    * @param options.extraParams - Additional start/change_condition parameters. Not cached or included in
    * automatic recovery; SDK fields cannot be overridden.
-   * @returns A mountable remote stream without waiting for warmup; generating signals presentation
-   * readiness.
+   * @returns The confirmed remote stream for playback.
    * @throws Rejects with invalidConfiguration for non-JSON, cyclic, or reserved extra parameters before
    * connection or condition updates.
    * @throws Rejects for foreign media, missing conditions, signaling failure, or unconfirmed generation,

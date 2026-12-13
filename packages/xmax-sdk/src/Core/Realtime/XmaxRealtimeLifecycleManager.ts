@@ -513,27 +513,6 @@ export class XmaxRealtimeLifecycleManager {
   }
 
   /**
-   * Enters generating only when the current task and presentation are ready; stale callbacks cannot
-   * restore ended tasks.
-   */
-  async remotePreviewDidBecomeReady(
-    sessionID: string,
-    taskID: string,
-    isCurrent: () => boolean,
-  ): Promise<void> {
-    if (this.termination || this.state.connectionState !== RealtimeConnectionState.starting ||
-      this.state.sessionID !== sessionID || this.state.taskID !== taskID || !isCurrent()) {
-      return;
-    }
-
-    await this.setState(new RealtimeState({
-      connectionState: RealtimeConnectionState.generating,
-      sessionID,
-      taskID,
-    }));
-  }
-
-  /**
    * Disconnects and cancels active work, including work that has not committed a connection state.
    */
   async disconnect(

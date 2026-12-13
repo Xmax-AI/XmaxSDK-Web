@@ -191,8 +191,7 @@ export interface StreamControllerOptions {
 /**
  * Coordinates room membership, media publication and subscription, and generation confirmation.
  *
- * Generation is confirmed when the result publisher's video is subscribed and its render binding is
- * accepted; confirmation does not use SEI.
+ * Generation confirmation requires a bound result video subscription.
  */
 export class StreamController implements StreamControlling {
 
@@ -839,10 +838,13 @@ export class StreamController implements StreamControlling {
     }
 
     this.state.subscribedRemoteUserIDs.delete(trimmedUserID);
-    if (this.state.activeRemoteStream?.userID === trimmedUserID) {
+    const activeStream = this.state.activeRemoteStream;
+    if (activeStream?.userID === trimmedUserID) {
       await this.unsubscribeRemoteAudio(trimmedUserID);
-      this.state.activeRemoteStream = undefined;
-      this.clearRemoteStream();
+      if (this.state.activeRemoteStream === activeStream) {
+        this.state.activeRemoteStream = undefined;
+        this.clearRemoteStream();
+      }
     }
   }
 

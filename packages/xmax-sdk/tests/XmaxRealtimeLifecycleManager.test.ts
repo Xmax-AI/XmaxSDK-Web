@@ -33,24 +33,6 @@ function makeCoordinator(options?: {
 }
 
 describe("XmaxRealtimeLifecycleManager", () => {
-  it("enters generating only for the current ready task and ignores late completion", async () => {
-    const { lifecycleManager, states, listener } = makeCoordinator();
-    await lifecycleManager.setStateListener(listener);
-    await lifecycleManager.run(RealtimeOperationKind.generation, undefined, token => lifecycleManager.commit(
-      new RealtimeState({ connectionState: RealtimeConnectionState.starting, sessionID: "session", taskID: "task" }), token,
-    ));
-    await lifecycleManager.remotePreviewDidBecomeReady("old-session", "task", () => true);
-    await lifecycleManager.remotePreviewDidBecomeReady("session", "old-task", () => true);
-    await lifecycleManager.remotePreviewDidBecomeReady("session", "task", () => false);
-    expect(lifecycleManager.currentState.connectionState).toBe(RealtimeConnectionState.starting);
-    await lifecycleManager.remotePreviewDidBecomeReady("session", "task", () => true);
-    await lifecycleManager.remotePreviewDidBecomeReady("session", "task", () => true);
-    expect(states.filter(state => state.connectionState === RealtimeConnectionState.generating)).toHaveLength(1);
-    await lifecycleManager.disconnect();
-    await lifecycleManager.remotePreviewDidBecomeReady("session", "task", () => true);
-    expect(lifecycleManager.currentState.connectionState).toBe(RealtimeConnectionState.idle);
-  });
-
   it("starts in idle state", () => {
     const { lifecycleManager } = makeCoordinator();
     expect(lifecycleManager.currentState.connectionState).toBe(

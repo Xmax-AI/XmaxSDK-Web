@@ -288,7 +288,6 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       this.timing,
       {
         clearRemoteVideoStatistics: () => this.clearRemoteVideoStatistics(),
-        completeGenerationPresentation: () => this.completeGenerationPresentation(),
         remoteAudioVolume: () => this.storedRemoteAudioVolume,
         onHeartbeatFailure: (
           sessionID,
@@ -1410,8 +1409,8 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
    * Connects if needed and starts generation.
    *
    * Updates conditions when generation is already active. The first task requires a context;
-   * later calls may reuse cached conditions. Mount the returned remote stream in an SDK video view;
-   * generating is entered only after the first frame and render warmup.
+   * later calls may reuse cached conditions. The manager enters generating when RTC confirms
+   * the result stream.
    *
    * RTC control messages retry in the background until acknowledged or their six-second retry budget
    * ends. Missing ACKs do not delay this operation or change generation and rendering readiness.
@@ -1422,8 +1421,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
    * active tasks through change_condition.
    * @param options.extraParams - Additional start/change_condition parameters. Not cached or included in
    * automatic recovery; SDK fields cannot be overridden.
-   * @returns A mountable remote stream without waiting for warmup; generating signals presentation
-   * readiness.
+   * @returns The confirmed remote stream for playback.
    * @throws Rejects with invalidConfiguration for non-JSON, cyclic, or reserved extra parameters before
    * connection or condition updates.
    * @throws Rejects for foreign media, missing conditions, signaling failure, or unconfirmed generation,
@@ -1877,8 +1875,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
   }
 
   /**
-   * Coordinates first-frame timing and presentation state; the generation manager owns tasks and
-   * confirmation.
+   * Commits generation after the RTC transport confirms startup.
    *
    * @param token - The current generation lease.
    * @param videoFormat - The fixed baseline for canvas, returned dimensions, and interaction
@@ -1984,43 +1981,22 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
     };
     await this.lifecycleManager.commit(
       new RealtimeState({
-        connectionState: RealtimeConnectionState.starting,
+        connectionState: RealtimeConnectionState.generating,
         sessionID,
         taskID
       }),
-      token,
+      token
     );
-    token.ensureCurrent();
-    // A mounted view may finish warmup early; commit generating only after task confirmation.
-    await this.completeGenerationPresentation();
     token.ensureCurrent();
     this.qualityHistory?.write(
       "downlink",
       initialLevel
     );
-
     this.timing.complete(
       startupAttempt,
       mediaReadyAt
     );
     return this.connectionManager.makeRemoteStream();
-  }
-
-  /**
-   * Commits presentation readiness after task startup and view warmup, without blocking the remote
-   * stream's return.
-   */
-  private async completeGenerationPresentation(): Promise<void> {
-    const { sessionID, taskID } = this.currentState;
-    if (!sessionID || !taskID) {
-      return;
-    }
-
-    await this.lifecycleManager.remotePreviewDidBecomeReady(
-      sessionID,
-      taskID,
-      () => this.renderController.isReady,
-    );
   }
 
   /**

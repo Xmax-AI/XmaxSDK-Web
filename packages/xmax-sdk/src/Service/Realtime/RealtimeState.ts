@@ -41,13 +41,12 @@ export enum RealtimeConnectionState {
   connected = "Connected",
 
   /**
-   * Generation is starting or the SDK video view is awaiting its first frame and render warmup. This
-   * state may continue after startGeneration returns; your app must mount the video view.
+   * The generation task is starting and the RTC result stream is being confirmed.
    */
   starting = "Starting",
 
   /**
-   * Generation is active and the SDK video view has completed warmup and begun presenting results.
+   * The generation task is active and the RTC result stream has been confirmed.
    */
   generating = "Generating",
 

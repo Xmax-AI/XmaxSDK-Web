@@ -32,6 +32,7 @@ import type {
   RealtimeSessionServicing,
 } from "../src/Service/Realtime/RealtimeSessionServicing";
 import { RealtimeConnectionState } from "../src/Service/Realtime/RealtimeState";
+import type { RtcEventListener } from "../src/Foundation/RTC/RtcEventListener";
 import { RealtimeVideoEncoderPreference, RealtimeVideoFormat } from "../src/Service/Realtime/RealtimeVideoFormat";
 import { RealtimeVideoTrack } from "../src/Service/Realtime/RealtimeVideoTrack";
 import { StreamID } from "../src/Stream/StreamID";
@@ -2738,6 +2739,55 @@ describe("XmaxRealtimeManager launch timing", () => {
 });
 
 describe("XmaxRealtimeManager first generation heartbeat", () => {
+  it.each([RtcProvider.agora, RtcProvider.vertc] as const)("starts the %s session heartbeat when the result track unmutes without an SDK view", async provider => {
+    const { camera, session } = makeManager();
+    const startHeartbeat = vi.spyOn(session, "startHeartbeat");
+    const remoteTrack = Object.assign(new EventTarget(), { kind: "video", muted: true });
+    const observeTrack = vi.spyOn(remoteTrack, "addEventListener");
+    let listener: RtcEventListener | undefined;
+    const rtc = {
+      isInitialized: true, initialize: async () => {}, destroy: async () => {}, setExternalMediaTracks: async () => {},
+      configureVideoEncoding: async () => {}, joinRoom: async () => {}, leaveRoom: async () => {},
+      publishLocalVideo: async () => {}, unpublishLocalVideo: async () => {},
+      publishLocalAudio: async () => {}, unpublishLocalAudio: async () => {},
+      setEventListener: (value: RtcEventListener) => { listener = value; },
+      subscribeRemoteVideo: async (_userID: string, enabled: boolean) => enabled ? remoteTrack : undefined,
+      subscribeRemoteAudio: async () => {}, setRemoteAudioVolume: () => {}, getRemoteAudioTrack: () => undefined,
+      supportsRemoteAudioVolumeControl: true,
+      sendRoomMessage: async (message: string) => {
+        const command = JSON.parse(message);
+        if (command.xid) {
+          listener?.onCustomMessageReceived("bot", JSON.stringify({ event: "xid_ack", xid: command.xid, count: 1 }));
+        }
+      },
+    };
+    vi.spyOn(session, "createSession").mockResolvedValue(new RealtimeSession({
+      id: "session-1",
+      connection: { provider, roomID: "room", appID: "app", userID: "user", roomToken: "token", botID: "bot" },
+    }));
+    const manager = new XmaxRealtimeManager(new RealtimeConfiguration({ model: RealtimeModel.x2_2, provider }), {
+      cameraController: camera, sessionService: session, rtcManager: rtc as unknown as RtcManaging,
+    });
+    const localStream = makeLocalStream(camera);
+    try {
+      const pending = manager.startGeneration({ localStream, context: testContext });
+      void pending.catch(() => {});
+      await vi.waitFor(() => expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting));
+      listener?.onRemoteVideoPublished("bot", true);
+      await vi.waitFor(() => expect(observeTrack).toHaveBeenCalledWith("unmute", expect.any(Function)));
+      expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting);
+      expect(startHeartbeat).not.toHaveBeenCalled();
+
+      remoteTrack.muted = false;
+      remoteTrack.dispatchEvent(new Event("unmute"));
+      expect((await pending).videoTrack?.mediaStreamTrack).toBe(remoteTrack);
+      expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.generating);
+      expect(startHeartbeat).toHaveBeenCalledOnce();
+    } finally {
+      await manager.close();
+    }
+  });
+
   it("reports connection-to-generating duration only in the first HTTP heartbeat", async () => {
     vi.useFakeTimers();
     let now = 1_000;
@@ -2769,20 +2819,16 @@ describe("XmaxRealtimeManager first generation heartbeat", () => {
         cameraController: camera, streamController: stream, rtcManager: rtc as unknown as RtcManaging,
       });
       const localStream = makeLocalStream(camera);
-      const remote = await manager.connect(localStream);
+      await manager.connect(localStream);
       expect(api.post).toHaveBeenCalledWith("/session", { model: "test-trtc", provider: RtcProvider.trtc });
       expect(api.put).not.toHaveBeenCalled();
       now = 5_000;
       const pending = manager.startGeneration({ localStream, context: testContext });
       await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(1));
-      stream.confirmationDeferreds[0]!.resolve();
-      await pending;
       expect(api.put).not.toHaveBeenCalled();
       now = 9_400;
-      const binding = VideoRenderRegistry.binding(remote.videoTrack!)!;
-      binding.frameDisplayHandler?.();
-      expect(api.put).not.toHaveBeenCalled();
-      binding.renderWarmupCompletedHandler?.();
+      stream.confirmationDeferreds[0]!.resolve();
+      await pending;
       expect(api.put).toHaveBeenCalledOnce();
       expect(api.put).toHaveBeenCalledWith("/session/session-1/heartbeat", {
         firstHeartbeatGraceSeconds: 9,
@@ -2804,7 +2850,7 @@ describe("XmaxRealtimeManager first generation heartbeat", () => {
     }
   });
 
-  it("waits for visible output before starting the heartbeat for static touch generation", async () => {
+  it("starts the heartbeat for static touch generation without a mounted view", async () => {
     const { manager, camera, session, stream } = makeManager();
     const heartbeat = vi.spyOn(session, "startHeartbeat");
     const localStream = makeLocalStream(camera);
@@ -2821,10 +2867,7 @@ describe("XmaxRealtimeManager first generation heartbeat", () => {
     await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(1));
     stream.confirmationDeferreds[0]!.resolve();
     await pending;
-    expect(heartbeat).not.toHaveBeenCalled();
-    binding.frameDisplayHandler?.();
-    expect(heartbeat).not.toHaveBeenCalled();
-    binding.renderWarmupCompletedHandler?.();
+    expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.generating);
     expect(heartbeat).toHaveBeenCalledOnce();
     expect(session.heartbeatSessionID).toBe("session-1");
     binding.frameDisplayHandler?.();
@@ -2873,7 +2916,7 @@ describe("XmaxRealtimeManager first generation heartbeat", () => {
     await manager.close();
   });
 
-  it.each([false, true])("ignores old display callbacks after reconnect (previous task displayed: %s)", async displayed => {
+  it("ignores old display callbacks while starting a new session", async () => {
     const { manager, camera, session, stream } = makeManager();
     const heartbeat = vi.spyOn(session, "startHeartbeat");
     const localStream = makeLocalStream(camera);
@@ -2882,29 +2925,24 @@ describe("XmaxRealtimeManager first generation heartbeat", () => {
     stream.confirmationDeferreds[0]!.resolve();
     const remote = await starting;
     const oldBinding = VideoRenderRegistry.binding(remote.videoTrack!)!;
-    oldBinding.frameDisplayHandler?.();
-    if (displayed) oldBinding.renderWarmupCompletedHandler?.();
-    const priorHeartbeats = displayed ? 1 : 0;
-    expect(heartbeat).toHaveBeenCalledTimes(priorHeartbeats);
+    expect(heartbeat).toHaveBeenCalledOnce();
 
     await manager.disconnect();
     oldBinding.frameDisplayHandler?.();
     oldBinding.renderWarmupCompletedHandler?.();
     expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.ready);
-    expect(heartbeat).toHaveBeenCalledTimes(priorHeartbeats);
 
-    const pending = manager.startGeneration({ localStream, context: testContext });
+    const next = manager.startGeneration({ localStream, context: testContext });
     await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(2));
-    stream.confirmationDeferreds[1]!.resolve();
-    const nextRemote = await pending;
     oldBinding.frameDisplayHandler?.();
     oldBinding.renderWarmupCompletedHandler?.();
     expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting);
-    expect(heartbeat).toHaveBeenCalledTimes(priorHeartbeats);
+    expect(heartbeat).toHaveBeenCalledOnce();
 
-    completeRenderWarmup(nextRemote);
+    stream.confirmationDeferreds[1]!.resolve();
+    await next;
     expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.generating);
-    expect(heartbeat).toHaveBeenCalledTimes(priorHeartbeats + 1);
+    expect(heartbeat).toHaveBeenCalledTimes(2);
     await manager.close();
   });
 
@@ -3128,25 +3166,23 @@ describe("XmaxRealtimeManager connect", () => {
 });
 
 describe("XmaxRealtimeManager startGeneration", () => {
-  it("rejects duplicate connections and isolates condition-update failure during warmup", async () => {
+  it("rejects duplicate connections and isolates condition-update failure during generation", async () => {
     const { manager, camera, stream, session } = makeManager();
     const localStream = makeLocalStream(camera);
     const pending = manager.startGeneration({ localStream, context: testContext });
     await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(1));
     stream.confirmationDeferreds[0]!.resolve();
-    const remote = await pending;
+    await pending;
     await expect(manager.connect(localStream)).rejects.toThrow("already active");
     vi.spyOn(stream, "updateGeneration").mockRejectedValueOnce(new Error("update failed"));
     await expect(manager.startGeneration({ localStream, context: testContext })).rejects.toThrow("update failed");
-    expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting);
     expect(session.createCalls).toBe(1);
     expect(stream.disconnectCalls).toBe(0);
-    completeRenderWarmup(remote);
     expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.generating);
     await manager.close();
   });
 
-  it("restarts presentation and stays starting until the new task warms up", async () => {
+  it("resets presentation and stays starting until the new task is confirmed", async () => {
     const { manager, camera, stream } = makeManager();
     const localStream = makeLocalStream(camera);
     const pending = manager.startGeneration({ localStream, context: testContext });
@@ -3163,11 +3199,10 @@ describe("XmaxRealtimeManager startGeneration", () => {
     await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(2));
     expect(stream.beginCalls[1]).toMatchObject({ context: testContext, restart: true });
     expect(view.prepareForGeneration).toHaveBeenCalledOnce();
+    expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting);
     stream.confirmationDeferreds[1]!.resolve();
     await restarted;
     expect(manager.currentState.taskID).not.toBe(oldTask);
-    expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting);
-    completeRenderWarmup(remote);
     expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.generating);
     await manager.close();
   });
@@ -3425,7 +3460,7 @@ describe("XmaxRealtimeManager startGeneration", () => {
     await manager.close();
   });
 
-  it("按需连接并开始生成：确认后返回远端流，预热完成才进入 generating", async () => {
+  it("按需连接并开始生成：确认远端流后进入 generating，无需挂载视频视图", async () => {
     const { manager, camera, stream } = makeManager();
     const localStream = makeLocalStream(camera);
 
@@ -3447,10 +3482,6 @@ describe("XmaxRealtimeManager startGeneration", () => {
 
     expect(stream.activateAudioCalls).toBe(1);
     expect(remote.videoTrack?.id).toBe("bot-1");
-    expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting);
-    VideoRenderRegistry.binding(remote.videoTrack!)!.frameDisplayHandler?.();
-    expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting);
-    VideoRenderRegistry.binding(remote.videoTrack!)!.renderWarmupCompletedHandler?.();
     expect(manager.currentState.connectionState).toBe(
       RealtimeConnectionState.generating,
     );
@@ -3458,7 +3489,7 @@ describe("XmaxRealtimeManager startGeneration", () => {
     expect(manager.currentState.taskID).toBe(begin.taskID);
   });
 
-  it.each([false, true])("预热结束=%s 时再次调用仅更新生成条件", async ready => {
+  it.each([false, true])("视图已显示首帧=%s 时再次调用仅更新生成条件", async ready => {
     const { manager, camera, stream } = makeManager();
     const localStream = makeLocalStream(camera);
 
@@ -3485,7 +3516,7 @@ describe("XmaxRealtimeManager startGeneration", () => {
     expect(stream.updateCalls[0]!.taskID).toBe(manager.currentState.taskID);
     expect(remote.videoTrack?.id).toBe("bot-1");
     expect(manager.currentState.connectionState).toBe(
-      ready ? RealtimeConnectionState.generating : RealtimeConnectionState.starting,
+      RealtimeConnectionState.generating,
     );
   });
 
@@ -3694,7 +3725,7 @@ describe("XmaxRealtimeManager 断连与关闭", () => {
     stream.confirmationDeferreds[0]!.resolve();
     await pending;
     expect(listen).not.toHaveBeenCalledWith("unmute", expect.any(Function));
-    expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting);
+    expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.generating);
     expect(manager.currentState.taskID).toBeTruthy();
     TrajectoryRegistry.binding(remote.videoTrack!)!.submit({
       points: [{ x: 50, y: 50 }], viewportSize: { width: 100, height: 100 },
