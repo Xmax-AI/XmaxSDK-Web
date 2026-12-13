@@ -22,6 +22,7 @@ import { RealtimeCamera } from "../../Service/Realtime/RealtimeCamera";
 import type { RealtimeMediaFrameListener } from "../../Service/Realtime/RealtimeMediaFrame";
 import { RealtimeMediaStream } from "../../Service/Realtime/RealtimeMediaStream";
 import { RealtimeMicrophone } from "../../Service/Realtime/RealtimeMicrophone";
+import { RealtimeModel, type ModelSize } from "../../Service/Realtime/RealtimeModel";
 import type { RealtimeVideoFormat } from "../../Service/Realtime/RealtimeVideoFormat";
 import { RealtimeVideoTrack } from "../../Service/Realtime/RealtimeVideoTrack";
 import { StreamID } from "../../Stream/StreamID";
@@ -29,6 +30,22 @@ import { captureMicrophone } from "../Audio/MicrophoneCapture";
 import { CameraCapture } from "./CameraCapture";
 import type { CameraControlling, CameraPreviewReadyHandler, CameraStreamOptions } from "./CameraControlling";
 import { LocalMediaFrameController } from "./LocalMediaFrameController";
+
+/**
+ * The camera request and processed output configured for a local track.
+ */
+interface CameraFormats {
+
+  /**
+   * The requested camera dimensions in the output orientation.
+   */
+  readonly captureSize: ModelSize;
+
+  /**
+   * The processed track format before uplink adaptation.
+   */
+  readonly output: RealtimeVideoFormat;
+}
 
 /**
  * Coordinates camera capture and SDK preview.
@@ -42,6 +59,11 @@ export class CameraController implements CameraControlling {
    * The SDK ID assigned to local camera video.
    */
   private static readonly localVideoTrackID = "video0";
+
+  /**
+   * The common camera presets used across realtime models.
+   */
+  private static readonly standardCameraPresets = new MediaService(RealtimeModel.x2_2);
 
   /**
    * The camera and microphone permission checker.
@@ -84,9 +106,9 @@ export class CameraController implements CameraControlling {
   private capture?: CameraCapture;
 
   /**
-   * The target media format, independent of uplink adaptation.
+   * The camera request and output format retained when switching cameras.
    */
-  private targetFormat?: RealtimeVideoFormat;
+  private activeFormats?: CameraFormats;
 
   /**
    * The microphone track owned by the active connection.
@@ -276,10 +298,10 @@ export class CameraController implements CameraControlling {
         "Camera mirror must be a boolean"
       );
     }
-    const resolvedFormat = this.resolveVideoFormat(videoFormat);
+    const formats = this.resolveFormats(videoFormat);
     const track = new RealtimeVideoTrack({
       id: CameraController.localVideoTrackID,
-      videoFormat: resolvedFormat
+      videoFormat: formats.output
     });
 
     try {
@@ -301,7 +323,7 @@ export class CameraController implements CameraControlling {
       this.registerPreviewBinding(track);
 
       const { capture, track: mediaTrack } = await this.openCapture(
-        resolvedFormat,
+        formats,
         camera,
         signal
       );
@@ -310,7 +332,7 @@ export class CameraController implements CameraControlling {
         throw new XmaxError(XmaxErrorCode.cancelled, "Camera stream changed during capture");
       }
       this.capture = capture;
-      this.targetFormat = resolvedFormat;
+      this.activeFormats = formats;
       track.updatePosition(capture.position);
       track.mediaStreamTrack = mediaTrack;
       this.previewStream = new MediaStream([mediaTrack]);
@@ -409,7 +431,7 @@ export class CameraController implements CameraControlling {
 
     this.capture?.stop();
     this.capture = undefined;
-    this.targetFormat = undefined;
+    this.activeFormats = undefined;
 
     if (track) {
       VideoRenderRegistry.unregister(track);
@@ -434,11 +456,15 @@ export class CameraController implements CameraControlling {
         "Camera preview is not started"
       );
     }
-    const resolved = this.resolveVideoFormat(videoFormat);
+    const formats = this.resolveFormats(videoFormat);
     const previous = track.mediaStreamTrack;
     this.formatUpdatingTrack = track;
     try {
-      const mediaTrack = await capture.updateFormat(resolved, signal);
+      const mediaTrack = await capture.updateFormat(
+        formats.output,
+        formats.captureSize,
+        signal
+      );
       if (signal.aborted || this.activeTrack !== track) {
         throw new XmaxError(
           XmaxErrorCode.cancelled,
@@ -446,8 +472,8 @@ export class CameraController implements CameraControlling {
         );
       }
 
-      this.targetFormat = resolved;
-      track.updateVideoFormat(resolved);
+      this.activeFormats = formats;
+      track.updateVideoFormat(formats.output);
       track.mediaStreamTrack = mediaTrack;
       if (previous !== mediaTrack) {
         this.previewStream?.removeTrack(previous);
@@ -483,8 +509,8 @@ export class CameraController implements CameraControlling {
   ): Promise<RealtimeMediaStream> {
     const track = this.activeTrack;
     const position = track?.position;
-    const format = this.targetFormat;
-    if (!track || !format) {
+    const formats = this.activeFormats;
+    if (!track || !formats) {
       throw new XmaxError(
         XmaxErrorCode.rtcError,
         "Local camera preview is not started",
@@ -501,7 +527,7 @@ export class CameraController implements CameraControlling {
       position === CameraPosition.front ? CameraPosition.back : CameraPosition.front;
 
     const { capture, track: mediaTrack } = await this.openCapture(
-      format,
+      formats,
       RealtimeCamera.position(nextPosition),
       signal
     );
@@ -542,13 +568,14 @@ export class CameraController implements CameraControlling {
    * Reports frame processing failures only for the camera committed as the active input.
    */
   private async openCapture(
-    format: RealtimeVideoFormat,
+    formats: CameraFormats,
     camera: RealtimeCamera,
     signal: AbortSignal
   ): Promise<{ capture: CameraCapture; track: MediaStreamTrack }> {
     let candidate: CameraCapture | undefined;
     const result = await CameraCapture.open(
-      format,
+      formats.output,
+      formats.captureSize,
       camera,
       this.storedRotation,
       this.storedMirror,
@@ -663,11 +690,11 @@ export class CameraController implements CameraControlling {
   }
 
   /**
-   * Resolves the requested format according to model input rules.
+   * Selects the closest camera preset from the requested aspect ratio and resolves the output using model limits.
    */
-  private resolveVideoFormat(
+  private resolveFormats(
     videoFormat: RealtimeVideoFormat
-  ): RealtimeVideoFormat {
+  ): CameraFormats {
     videoFormat.validate();
     const targetSize = this.mediaService.resolveMediaSize(
       {
@@ -676,11 +703,15 @@ export class CameraController implements CameraControlling {
       },
       "camera"
     );
-    const resolvedFormat = videoFormat.resized(
+    const output = videoFormat.resized(
       targetSize.width,
       targetSize.height
     );
-    resolvedFormat.validate();
-    return resolvedFormat;
+    output.validate();
+
+    return {
+      captureSize: CameraController.standardCameraPresets.resolveGenerationSize(videoFormat),
+      output
+    };
   }
 }

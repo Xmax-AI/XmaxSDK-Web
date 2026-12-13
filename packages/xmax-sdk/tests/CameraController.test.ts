@@ -13,7 +13,7 @@ import type {
 import { CameraController } from "../src/Media/Camera/CameraController";
 import { VideoRenderRegistry } from "../src/Render/Video/VideoRenderRegistry";
 import type { XmaxRealtimeVideoView } from "../src/Render/Video/XmaxRealtimeVideoView";
-import { RealtimeModel } from "../src/Service/Realtime/RealtimeModel";
+import { RealtimeModel, type RealtimeModelName } from "../src/Service/Realtime/RealtimeModel";
 import { MediaService } from "../src/Service/Media/MediaService";
 import { RealtimeVideoFormat } from "../src/Service/Realtime/RealtimeVideoFormat";
 import type { RealtimeMediaFrame } from "../src/Service/Realtime/RealtimeMediaFrame";
@@ -133,13 +133,13 @@ class PermissionManagingStub implements PermissionManaging {
   }
 }
 
-function makeController() {
+function makeController(model: RealtimeModelName = RealtimeModel.x2_1) {
   const rtc = new RtcManagingStub();
   const permission = new PermissionManagingStub();
   const controller = new CameraController({
     permissionManager: permission,
     rtcManager: rtc,
-    mediaService: new MediaService(RealtimeModel.x2_1),
+    mediaService: new MediaService(model),
   });
   const tracks: FakeMediaStreamTrack[] = [];
   const getUserMedia = vi.fn(async (request: MediaStreamConstraints) => {
@@ -173,6 +173,105 @@ const defaultFormat = new RealtimeVideoFormat({
 });
 
 describe("CameraController", () => {
+  it.each([
+    [RealtimeModel.x2_0, 832, 1472],
+    [RealtimeModel.x2_1, 1080, 1920],
+    [RealtimeModel.x2_1_flash, 704, 1280],
+    [RealtimeModel.x2_2, 1080, 1920],
+    [RealtimeModel.x2_2_flash, 704, 1280],
+    ["server-defined-model", 1080, 1920],
+  ] as const)("requests the same portrait camera preset for %s", async (model, width, height) => {
+    const { controller, getUserMedia } = makeController(model);
+    const stream = await controller.createLocalCameraStream({
+      videoFormat: defaultFormat.resized(width, height),
+      camera: RealtimeCamera.position(CameraPosition.front),
+    }, operationSignal);
+
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(getUserMedia).toHaveBeenCalledWith({ video: {
+      width: { ideal: 1080 }, height: { ideal: 1920 }, frameRate: { ideal: 30 },
+      facingMode: { ideal: "user" },
+    } });
+    expect(stream.videoTrack?.videoFormat).toMatchObject({ width, height });
+    await controller.stopLocalCameraStream();
+  });
+
+  it("chooses the preset before output alignment and keeps it when switching a custom-size camera", async () => {
+    const { controller, env, getUserMedia } = makeController(RealtimeModel.x2_0);
+    env.video.videoWidth = 1536;
+    env.video.videoHeight = 1152;
+    // Aligning 772 × 502 to 772 × 500 crosses the boundary between the 4:3 and 16:9 presets.
+    const stream = await controller.createLocalCameraStream({
+      videoFormat: defaultFormat.resized(772, 502),
+      camera: RealtimeCamera.position(CameraPosition.front),
+    }, operationSignal);
+    await controller.switchCamera(operationSignal);
+
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(getUserMedia.mock.calls.map(([request]) => request.video)).toEqual([
+      { width: { ideal: 1536 }, height: { ideal: 1152 }, frameRate: { ideal: 30 }, facingMode: { ideal: "user" } },
+      { width: { ideal: 1536 }, height: { ideal: 1152 }, frameRate: { ideal: 30 }, facingMode: { ideal: "environment" } },
+    ]);
+    expect(stream.videoTrack?.videoFormat).toMatchObject({ width: 772, height: 500 });
+    await controller.stopLocalCameraStream();
+  });
+
+  it.each([
+    [1920, 1080, 1280, 704],
+    [1080, 1920, 704, 1280],
+    [1408, 1408, 960, 960],
+    [1152, 1536, 768, 1024],
+    [1536, 1152, 1024, 768],
+  ])("requests %i × %i for Flash output %i × %i", async (captureWidth, captureHeight, width, height) => {
+    const { controller, env, getUserMedia, rtc } = makeController(RealtimeModel.x2_2_flash);
+    env.video.videoWidth = captureWidth;
+    env.video.videoHeight = captureHeight;
+
+    const stream = await controller.createLocalCameraStream({
+      videoFormat: defaultFormat.resized(width, height),
+      camera: RealtimeCamera.position(CameraPosition.back),
+    }, operationSignal);
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(getUserMedia).toHaveBeenCalledWith({ video: {
+      width: { ideal: captureWidth }, height: { ideal: captureHeight }, frameRate: { ideal: 30 },
+      facingMode: { ideal: "environment" },
+    } });
+    expect(env.canvas).toMatchObject({ width, height });
+    expect(stream.videoTrack?.videoFormat).toMatchObject({ width, height });
+    expect(stream.videoTrack?.mediaStreamTrack).toBe(env.output);
+    await controller.prepareForConnection(operationSignal);
+    expect(rtc.setExternalMediaTracks).toHaveBeenCalledWith({
+      videoTrack: env.output, audioTrack: undefined, source: "camera",
+    });
+    await controller.stopLocalCameraStream();
+  });
+
+  it("keeps standard camera constraints and Flash output after changing a rotated camera's format", async () => {
+    const { controller, env, getUserMedia, tracks } = makeController(RealtimeModel.x2_2_flash);
+    env.video.videoWidth = 1920;
+    env.video.videoHeight = 1080;
+    const stream = await controller.createLocalCameraStream({
+      videoFormat: defaultFormat.resized(704, 1280),
+      camera: RealtimeCamera.position(CameraPosition.front),
+      rotation: 90,
+    }, operationSignal);
+    expect(getUserMedia).toHaveBeenCalledWith({ video: {
+      width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 },
+      facingMode: { ideal: "user" },
+    } });
+
+    const target = defaultFormat.resized(768, 1024);
+    await controller.updateVideoFormat(target, operationSignal);
+    expect(tracks[0]?.applyConstraints).toHaveBeenCalledWith({
+      width: { ideal: 1536 }, height: { ideal: 1152 }, frameRate: { ideal: 30 },
+      facingMode: { ideal: "user" },
+    });
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(stream.videoTrack?.videoFormat).toEqual(target);
+    expect(stream.videoTrack?.mediaStreamTrack).toBe(env.output);
+    await controller.stopLocalCameraStream();
+  });
+
   it("observes the preview track before RTC, follows camera replacement, and needs no audio for video-only capture", async () => {
     const { controller, rtc, tracks, getUserMedia } = makeController();
     vi.useFakeTimers();

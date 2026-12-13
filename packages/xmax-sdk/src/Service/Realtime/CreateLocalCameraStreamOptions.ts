@@ -20,8 +20,12 @@ import type { RealtimeVideoFormat } from "./RealtimeVideoFormat";
 export interface CreateLocalCameraStreamOptions {
 
   /**
-   * The target format after camera rotation. A predefined format uses the model's recommended
-   * frame rate and encoding settings. Omission uses the model's default target.
+   * The requested output format after camera rotation. XmaxSDK requests the common capture preset
+   * closest to this aspect ratio and resolves the output dimensions under the model's limits.
+   * Models with fixed output resolutions require one of their supported sizes.
+   *
+   * A predefined format uses the model's recommended frame rate and encoding settings. Omission
+   * uses the model's default target.
    */
   videoFormat?: RealtimeVideoFormat | RealtimeCameraFormat;
 

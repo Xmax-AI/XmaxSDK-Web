@@ -14,6 +14,7 @@ import type { CameraRotation } from "../../Foundation/Media/Camera/CameraRotatio
 import { CameraRotationProcessor } from "../../Foundation/Media/Camera/CameraRotationProcessor";
 import { waitForMediaOperation } from "../../Foundation/Media/MediaOperation";
 import type { RealtimeCamera } from "../../Service/Realtime/RealtimeCamera";
+import type { ModelSize } from "../../Service/Realtime/RealtimeModel";
 import type { RealtimeVideoFormat } from "../../Service/Realtime/RealtimeVideoFormat";
 import { captureDeviceTrack } from "../CaptureDeviceTrack";
 
@@ -50,16 +51,24 @@ export class CameraCapture {
 
   /**
    * Opens the requested camera and prepares the track shared by preview and RTC.
+   *
+   * @param format - The processed track's dimensions and frame rate.
+   * @param captureSize - The requested camera dimensions in the output orientation.
    */
   static async open(
     format: RealtimeVideoFormat,
+    captureSize: ModelSize,
     camera: RealtimeCamera,
     rotation: CameraRotation,
     mirror: boolean | undefined,
     onError: XmaxErrorListener,
     signal: AbortSignal
   ): Promise<{ capture: CameraCapture; track: MediaStreamTrack }> {
-    const constraints = CameraCapture.constraints(format, rotation);
+    const constraints = CameraCapture.constraints(
+      captureSize,
+      format.fps,
+      rotation
+    );
     const deviceConstraints: MediaTrackConstraints = camera.kind === "position"
       ? { facingMode: { ideal: camera.position === CameraPosition.front ? "user" : "environment" } }
       : { deviceId: { exact: camera.id } };
@@ -137,13 +146,21 @@ export class CameraCapture {
    * Updates the active device without reacquiring it.
    *
    * If output preparation fails while the camera is live, attempts to restore its previous constraints.
+   *
+   * @param format - The processed track's dimensions and frame rate.
+   * @param captureSize - The requested camera dimensions in the output orientation.
    */
   async updateFormat(
     format: RealtimeVideoFormat,
+    captureSize: ModelSize,
     signal: AbortSignal
   ): Promise<MediaStreamTrack> {
     const previous = this.source.getConstraints();
-    const constraints = CameraCapture.constraints(format, this.rotation);
+    const constraints = CameraCapture.constraints(
+      captureSize,
+      format.fps,
+      this.rotation
+    );
     await this.source.applyConstraints({
       ...previous,
       ...constraints,
@@ -173,7 +190,7 @@ export class CameraCapture {
    * Returns the camera track directly when it meets the output requirements, or prepares a processed track.
    *
    * @param format - The target output dimensions and frame rate.
-   * @param constraints - The requested camera dimensions used to detect an orientation mismatch.
+   * @param constraints - The requested camera dimensions and frame rate.
    * @param signal - Cancels preparation of a new processed track.
    * @param onOppositeOrientation - Handles an opposite first-frame orientation when no rotation is requested.
    */
@@ -188,10 +205,13 @@ export class CameraCapture {
     }
     const { width, height, fps } = format;
     const { width: sourceWidth, height: sourceHeight } = this.source.getSettings();
-    const matchesSource = this.rotation === 0 && sourceWidth && sourceHeight &&
+    const matchesAspect = this.rotation === 0 && sourceWidth && sourceHeight &&
       sourceWidth * height === sourceHeight * width;
-    const outputWidth = this.mirrored && matchesSource ? sourceWidth : width;
-    const outputHeight = this.mirrored && matchesSource ? sourceHeight : height;
+    const separateCaptureSize = constraints.width.ideal !== width || constraints.height.ideal !== height;
+    const matchesOutput = sourceWidth === width && sourceHeight === height;
+    const canKeepSourceSize = matchesAspect && (!separateCaptureSize || matchesOutput);
+    const outputWidth = this.mirrored && canKeepSourceSize ? sourceWidth : width;
+    const outputHeight = this.mirrored && canKeepSourceSize ? sourceHeight : height;
     if (this.processed) {
       const { processor, track } = this.processed;
       await processor.updateFormat(
@@ -201,7 +221,7 @@ export class CameraCapture {
       );
       return track;
     }
-    if (!this.mirrored && matchesSource) {
+    if (!this.mirrored && canKeepSourceSize) {
       return this.source;
     }
 
@@ -284,17 +304,18 @@ export class CameraCapture {
   }
 
   /**
-   * Builds ideal browser capture constraints from the rotation-adjusted output format.
+   * Builds ideal browser capture constraints from the capture size and rotation.
    */
   private static constraints(
-    format: RealtimeVideoFormat,
+    size: ModelSize,
+    frameRate: number,
     rotation: CameraRotation
   ) {
     const quarterTurn = rotation === 90 || rotation === 270;
     return {
-      width: { ideal: quarterTurn ? format.height : format.width },
-      height: { ideal: quarterTurn ? format.width : format.height },
-      frameRate: { ideal: format.fps },
+      width: { ideal: quarterTurn ? size.height : size.width },
+      height: { ideal: quarterTurn ? size.width : size.height },
+      frameRate: { ideal: frameRate },
     };
   }
 }
