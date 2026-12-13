@@ -158,6 +158,7 @@ export function App() {
 
   const realtimeRef = useRef<XmaxRealtimeManaging | undefined>(undefined);
   const generationBusyRef = useRef(false);
+  const videoFileInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const wechatRef = useRef<HTMLDivElement>(null);
   const keyFieldRef = useRef<HTMLDivElement>(null);
@@ -300,8 +301,10 @@ export function App() {
     });
   }, [beautyOptions]);
 
-  // 会话中沿用实际采集规格，窗口跨越移动端断点时只切换布局，不改变画面比例。
-  const stageFormat = (sessionActive && realtimeRef.current?.currentCameraFormat) || cameraConfiguration.videoFormat;
+  // 会话中沿用实际媒体规格，窗口跨越移动端断点时只切换布局。
+  const stageFormat = realtimeRef.current?.currentCameraFormat
+    ?? localStream?.videoTrack?.videoFormat
+    ?? cameraConfiguration.videoFormat;
   const stageStyle = { "--camera-aspect-ratio": stageFormat.width / stageFormat.height } as CSSProperties;
 
   /** 当前页签模式与提交生成时使用的文本条件。 */
@@ -350,13 +353,8 @@ export function App() {
     void requestAccess(kind).catch(error => setErrorText(error instanceof Error ? error.message : String(error)));
   }
 
-  /**
-   * 一键完成开启摄像头到开始生成的完整流程。
-   *
-   * 先校验 API Key，再打开摄像头；会话建立成功即切换到生成页面，
-   * 首帧等待等后续过程在生成页面内完成。
-   */
-  async function handleStart() {
+  /** 使用摄像头或本地视频文件启动生成，会话建立后切换到生成页面。 */
+  async function handleStart(videoFile?: File) {
     if (generationBusyRef.current || requestingAccess) return;
     if (!apiKey) {
       setErrorText("API Key is required — click the key button in the top-right corner to enter it");
@@ -382,6 +380,13 @@ export function App() {
     let switchedToSession = false;
     try {
       setActiveModeKey("charx");
+      // 选中文件后先准备播放器，再等待其他配置。
+      const fileStream = videoFile ? await realtime.createLocalVideoStream({
+        file: videoFile,
+        videoFormat: cameraConfiguration.videoFormat,
+        loop: true,
+        includeAudio: true,
+      }) : undefined;
       await realtime.setRemoteVideoBeauty(beautyOptions);
       await realtime.setRemoteAudioVolume(remoteAudioVolume);
       await realtime.setTimingListener((timing) => {
@@ -404,7 +409,7 @@ export function App() {
           setNetworkStatistics(statistics);
         }
       });
-      const stream = await realtime.createLocalCameraStream({
+      const stream = fileStream ?? await realtime.createLocalCameraStream({
         videoFormat: cameraConfiguration.isPresetLocked
           ? cameraConfiguration.videoFormat
           : cameraConfiguration.preset,
@@ -812,7 +817,7 @@ export function App() {
             <div className="heroActions">
               <button
                 className="startButton"
-                onClick={handleStart}
+                onClick={() => void handleStart()}
                 disabled={busy || requestingAccess}
               >
                 {busy ? (
@@ -875,9 +880,35 @@ export function App() {
                   {CAMERA_ROTATIONS.map((angle) => <option key={angle} value={angle}>{angle}°</option>)}
                 </select>
               </div>
+              <input
+                ref={videoFileInputRef}
+                type="file"
+                accept="video/*,.mp4,.mov,.m4v,.webm"
+                aria-label="Video file"
+                hidden
+                onChange={(event) => {
+                  const input = event.currentTarget;
+                  const file = input.files?.[0];
+                  input.value = "";
+                  if (!file) return;
+                  if (!file.size) {
+                    setErrorText("Please choose a non-empty video file");
+                    return;
+                  }
+                  void handleStart(file);
+                }}
+              />
+              <button
+                type="button"
+                className="heroUploadButton"
+                disabled={busy || requestingAccess}
+                onClick={() => videoFileInputRef.current?.click()}
+              >
+                or Upload Video
+              </button>
             </div>
             <p className="agreement">
-              By clicking Start, you agree to our{" "}
+              By starting a session, you agree to our{" "}
               <a
                 className="agreementLink"
                 href="https://platform.xmaxai.com/docs/resources/terms"
