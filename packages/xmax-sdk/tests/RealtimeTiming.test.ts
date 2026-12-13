@@ -93,8 +93,8 @@ describe("RealtimeTiming console summary", () => {
       "├─ Local Stream Preparation: 0.0 ms",
       "├─ RTC Initialization: 120.0 ms",
       "├─ Start Signal Submission: 20.0 ms",
-      "├─ Remote Stream Wait: 350.0 ms",
-      "└─ First Frame Wait: 200.0 ms",
+      "├─ Remote Stream Subscription: 350.0 ms",
+      "└─ Remote Stream Readiness: 200.0 ms",
     ].join("\n"));
   });
 

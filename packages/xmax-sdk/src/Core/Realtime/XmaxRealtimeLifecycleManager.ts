@@ -73,6 +73,11 @@ export enum RealtimeTerminationScope {
 }
 
 /**
+ * The time budget for a new generation task, in milliseconds.
+ */
+const GENERATION_STARTUP_TIMEOUT_MS = 30_000;
+
+/**
  * Determines whether a termination scope affects an operation kind.
  */
 function scopeAffects(
@@ -153,6 +158,14 @@ class OperationLease implements RealtimeOperationToken {
   private terminalError?: XmaxError;
 
   /**
+   * The absolute startup deadline and its error, when this lease starts a new task.
+   */
+  private startupDeadline?: {
+    expiresAt: number;
+    error: XmaxError;
+  };
+
+  /**
    * The resources to clean up if this operation fails.
    */
   private storedFailureScope?: RealtimeTerminationScope;
@@ -209,6 +222,16 @@ class OperationLease implements RealtimeOperationToken {
   }
 
   /**
+   * Sets the startup deadline so a delayed timer cannot allow a stale operation to commit.
+   */
+  setStartupDeadline(
+    expiresAt: number,
+    error: XmaxError
+  ): void {
+    this.startupDeadline = { expiresAt, error };
+  }
+
+  /**
    * Invalidates the lease and aborts pending work, preserving the first termination reason.
    */
   invalidate(
@@ -225,6 +248,9 @@ class OperationLease implements RealtimeOperationToken {
    * Verifies lifecycle ownership after an asynchronous boundary.
    */
   ensureCurrent(): void {
+    if (this.valid && this.startupDeadline && performance.now() >= this.startupDeadline.expiresAt) {
+      this.invalidate(this.startupDeadline.error);
+    }
     if (!this.valid) {
       throw this.terminalError ?? XmaxRealtimeLifecycleManager.cancelledError();
     }
@@ -442,16 +468,15 @@ export class XmaxRealtimeLifecycleManager {
         : kind;
 
     const lease = new OperationLease(failureScope);
-    const timing = operationKind === RealtimeOperationKind.generation || operationKind === RealtimeOperationKind.generationRestart
-      ? this.timing
-      : undefined;
-    const resultPromise = timing && startupStartedAt !== undefined
-      ? Promise.resolve().then(() => {
-        lease.ensureCurrent();
-        timing.start(startupStartedAt);
-        lease.ensureCurrent();
-        return body(lease);
-      })
+    const startsGeneration = startupStartedAt !== undefined &&
+      (operationKind === RealtimeOperationKind.generation || operationKind === RealtimeOperationKind.generationRestart);
+    const timing = startsGeneration ? this.timing : undefined;
+    const resultPromise = startsGeneration
+      ? this.runStartup(
+        lease,
+        startupStartedAt,
+        body
+      )
       : (async () => body(lease))();
     const operation: Operation = {
       id: `op-${(operationSequence += 1)}`,
@@ -470,18 +495,86 @@ export class XmaxRealtimeLifecycleManager {
       this.finish(operation);
       return value;
     } catch (error) {
-      if (timing && lease.isCurrent) {
+      if (timing && (lease.isCurrent || lease.failure?.code === XmaxErrorCode.timeout)) {
         if (error instanceof DOMException && error.name === "AbortError") {
           timing.cancel();
         } else {
           timing.fail(XmaxError.from(error));
         }
       }
+      if (lease.failure?.code === XmaxErrorCode.timeout && !operation.terminationTask) {
+        const failure = lease.failure;
+        void this.handleFailure(
+          failure,
+          operation
+        ).catch(() => { });
+        throw failure;
+      }
       return this.handleFailure(
         error,
         operation
       );
     }
+  }
+
+  /**
+   * Bounds generation startup and releases the caller from pending RTC or HTTP operations on abort.
+   */
+  private runStartup<Value>(
+    lease: OperationLease,
+    startedAt: number,
+    body: (
+      token: RealtimeOperationToken
+    ) => Promise<Value>
+  ): Promise<Value> {
+    const timeout = new XmaxError(
+      XmaxErrorCode.timeout,
+      "Realtime generation startup timed out"
+    );
+    const expiresAt = startedAt + GENERATION_STARTUP_TIMEOUT_MS;
+    const remaining = expiresAt - performance.now();
+    lease.setStartupDeadline(
+      expiresAt,
+      timeout
+    );
+    return new Promise<Value>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        lease.signal.removeEventListener(
+          "abort",
+          abort
+        );
+      };
+      const abort = () => {
+        cleanup();
+        reject(lease.failure ?? XmaxRealtimeLifecycleManager.cancelledError());
+      };
+      const timer = setTimeout(
+        () => lease.invalidate(timeout),
+        Math.max(remaining, 0)
+      );
+      lease.signal.addEventListener(
+        "abort",
+        abort,
+        { once: true }
+      );
+      void Promise.resolve().then(() => {
+        if (lease.isCurrent) {
+          this.timing?.start(startedAt);
+        }
+        lease.ensureCurrent();
+        return body(lease);
+      }).then(
+        value => {
+          cleanup();
+          resolve(value);
+        },
+        error => {
+          cleanup();
+          reject(error);
+        }
+      );
+    });
   }
 
   /**
@@ -607,7 +700,7 @@ export class XmaxRealtimeLifecycleManager {
       // Cancelling a configuration request alone must not stop generation; disconnect and close still await cleanup.
       if (
         (operation.kind === RealtimeOperationKind.configuration ||
-          operation.lease.failureScope === undefined) &&
+          (operation.lease.failureScope === undefined && !operation.lease.failure)) &&
         operation.terminationTask === undefined &&
         this.termination === undefined
       ) {
@@ -627,8 +720,8 @@ export class XmaxRealtimeLifecycleManager {
         this.termination?.task ??
         (await this.requestTermination(
           operation.lease.failureScope ?? RealtimeTerminationScope.connection,
-          undefined,
-          RealtimeReason.normal,
+          operation.lease.failure,
+          operation.lease.failure ? RealtimeReason.failure(operation.lease.failure) : RealtimeReason.normal,
           operation,
         ));
       await terminationTask;

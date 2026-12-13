@@ -70,6 +70,11 @@ export class XmaxRealtimeConnectionManager {
   private activeRemoteTrack?: RealtimeVideoTrack;
 
   /**
+   * Rechecks readiness when subscribed media changes during startup.
+   */
+  private remoteMediaChanged?: () => void;
+
+  /**
    * Creates a connection manager.
    *
    * @param dependencies - The session, transport, timing, and rendering dependencies.
@@ -156,8 +161,15 @@ export class XmaxRealtimeConnectionManager {
     timing.recordStage(RealtimeStartupStage.sessionCreation);
     options.ensureCurrent();
     const session = await sessionService.createSession(options.model);
+    try {
+      options.ensureCurrent();
+    } catch (error) {
+      if (this.activeSession?.id !== session.id) {
+        void sessionService.closeSession(session.id).catch(() => { });
+      }
+      throw error;
+    }
     this.activeSession = session;
-    options.ensureCurrent();
 
     const connection = session.connection;
     if (!connection) {
@@ -337,66 +349,97 @@ export class XmaxRealtimeConnectionManager {
   }
 
   /**
-   * Waits for the received track to unmute. Timeout only warns; cancellation exits immediately and
-   * releases listeners.
+   * Rechecks the currently bound result tracks after a subscription change.
    */
-  async waitUntilRemoteTrackReady(
-    timeoutMs: number,
+  notifyRemoteMediaChanged(): void {
+    this.remoteMediaChanged?.();
+  }
+
+  /**
+   * Checks that the currently bound tracks satisfy this task's startup requirements.
+   */
+  isRemoteMediaReady(
+    staticVideo: boolean,
+    requiresRemoteAudio: boolean
+  ): boolean {
+    const video = this.activeRemoteTrack?.mediaStreamTrack;
+    if (!video || video.readyState === "ended" || (!staticVideo && video.muted)) {
+      return false;
+    }
+    if (!requiresRemoteAudio) {
+      return true;
+    }
+
+    const audio = this.dependencies.streamController.getStartupAudioTrack?.();
+    return audio !== undefined && audio.readyState !== "ended" && !audio.muted;
+  }
+
+  /**
+   * Waits for the current result tracks to be live and receiving media.
+   *
+   * @param staticVideo - Allows a live video track to complete startup before interaction produces data.
+   * @param requiresRemoteAudio - Whether startup also requires a receiving audio track.
+   * @param signal - The startup cancellation signal.
+   */
+  waitUntilRemoteMediaReady(
+    staticVideo: boolean,
+    requiresRemoteAudio: boolean,
     signal: AbortSignal
   ): Promise<void> {
-    if (signal.aborted) {
-      throw XmaxRealtimeLifecycleManager.cancelledError();
-    }
-
-    const mediaTrack = this.activeRemoteTrack?.mediaStreamTrack;
-    if (!mediaTrack || !mediaTrack.muted) {
-      return;
-    }
-
-    await new Promise<void>((
-      resolve,
-      reject
-    ) => {
-      const cleanup = () => {
-        clearTimeout(timer);
-        mediaTrack.removeEventListener(
-          "unmute",
-          finish
-        );
-        signal.removeEventListener(
-          "abort",
-          abort
-        );
+    return new Promise<void>((resolve, reject) => {
+      const tracks = new Set<MediaStreamTrack>();
+      const stopObservingTracks = () => {
+        for (const track of tracks) {
+          track.removeEventListener("unmute", check);
+          track.removeEventListener("ended", check);
+          track.removeEventListener("mute", check);
+        }
+        tracks.clear();
       };
-      const finish = () => {
-        cleanup();
-        resolve();
+      const cleanup = () => {
+        stopObservingTracks();
+        signal.removeEventListener("abort", abort);
+        if (this.remoteMediaChanged === check) {
+          this.remoteMediaChanged = undefined;
+        }
       };
       const abort = () => {
         cleanup();
         reject(XmaxRealtimeLifecycleManager.cancelledError());
       };
-
-      const timer = setTimeout(
-        () => {
-          XmaxLogger.realtime.warning(() => "等待远端生成流首帧超时 (Timed Out Waiting for the First Remote Frame)");
-          finish();
-        },
-        timeoutMs
-      );
-
-      mediaTrack.addEventListener(
-        "unmute",
-        finish
-      );
-      signal.addEventListener(
-        "abort",
-        abort,
-        { once: true }
-      );
-      if (signal.aborted) {
-        abort();
-      }
+      const check = () => {
+        if (signal.aborted) {
+          abort();
+          return;
+        }
+        try {
+          if (this.isRemoteMediaReady(
+            staticVideo,
+            requiresRemoteAudio
+          )) {
+            cleanup();
+            resolve();
+            return;
+          }
+          stopObservingTracks();
+          const video = this.activeRemoteTrack?.mediaStreamTrack;
+          const audio = requiresRemoteAudio ? this.dependencies.streamController.getStartupAudioTrack?.() : undefined;
+          for (const track of [video, audio]) {
+            if (track) {
+              tracks.add(track);
+              track.addEventListener("unmute", check);
+              track.addEventListener("ended", check);
+              track.addEventListener("mute", check);
+            }
+          }
+        } catch (error) {
+          cleanup();
+          reject(error);
+        }
+      };
+      this.remoteMediaChanged = check;
+      signal.addEventListener("abort", abort, { once: true });
+      check();
     });
   }
 
@@ -537,6 +580,17 @@ export class XmaxRealtimeConnectionManager {
     this.stopHeartbeat();
     this.clearRemoteMedia();
 
+    const closeSession = async () => {
+      if (sessionID && this.dependencies.sessionService) {
+        try {
+          await this.dependencies.sessionService.closeSession(sessionID);
+        } catch (error) {
+          XmaxLogger.realtime.error(() => `关闭实时会话失败 (Failed to Close Realtime Session)\n└─ ${XmaxError.from(error).message}`);
+        }
+      }
+    };
+    const closingSession = closeSession();
+
     try {
       await this.dependencies.streamController.disconnect();
     } catch (error) {
@@ -559,13 +613,7 @@ export class XmaxRealtimeConnectionManager {
     this.activeSession = undefined;
     this.activeRemoteTrack = undefined;
 
-    if (sessionID && this.dependencies.sessionService) {
-      try {
-        await this.dependencies.sessionService.closeSession(sessionID);
-      } catch (error) {
-        XmaxLogger.realtime.error(() => `关闭实时会话失败 (Failed to Close Realtime Session)\n└─ ${XmaxError.from(error).message}`);
-      }
-    }
+    await closingSession;
 
     return sessionID;
   }

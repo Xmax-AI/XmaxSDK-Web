@@ -56,12 +56,12 @@ export enum RealtimeStartupStage {
   startSignalSubmission = "startSignalSubmissionMs",
 
   /**
-   * Waits for the remote stream to become ready.
+   * Waits for the remote video subscription to be bound.
    */
   remoteStreamWait = "remoteStreamWaitMs",
 
   /**
-   * Waits for the result stream to confirm RTC media readiness.
+   * Waits for the required result tracks to become ready.
    */
   firstFrame = "firstFrameMs",
 }
@@ -77,8 +77,8 @@ const stageLabels: Record<RealtimeStartupStage, readonly [string, string]> = {
   [RealtimeStartupStage.roomJoin]: ["RTC 入房", "RTC Room Join"],
   [RealtimeStartupStage.publication]: ["发布本地流", "Local Stream Publication"],
   [RealtimeStartupStage.startSignalSubmission]: ["提交开始信令", "Start Signal Submission"],
-  [RealtimeStartupStage.remoteStreamWait]: ["等待远端流", "Remote Stream Wait"],
-  [RealtimeStartupStage.firstFrame]: ["等待首帧", "First Frame Wait"],
+  [RealtimeStartupStage.remoteStreamWait]: ["订阅远端流", "Remote Stream Subscription"],
+  [RealtimeStartupStage.firstFrame]: ["等待远端流就绪", "Remote Stream Readiness"],
 };
 
 /**

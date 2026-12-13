@@ -53,11 +53,6 @@ interface GenerationWaiter {
   ) => void;
 
   /**
-   * The timer that limits the confirmation wait.
-   */
-  timeoutTimer: ReturnType<typeof setTimeout>;
-
-  /**
    * Whether generation confirmation is still pending.
    */
   confirmationPending: boolean;
@@ -119,6 +114,16 @@ interface StreamState {
   subscribedRemoteAudioUserIDs: Set<string>;
 
   /**
+   * Subscriptions that are being established, indexed by their publisher.
+   */
+  remoteAudioSubscriptions: Map<string, Promise<void>>;
+
+  /**
+   * Whether the task has requested result audio.
+   */
+  remoteAudioRequested: boolean;
+
+  /**
    * The current generation task identifier.
    */
   generationTaskID?: string;
@@ -149,6 +154,8 @@ function makeInitialState(): StreamState {
     remoteVideoTracks: new Map(),
     remoteVideoSubscriptions: new Map(),
     subscribedRemoteAudioUserIDs: new Set(),
+    remoteAudioSubscriptions: new Map(),
+    remoteAudioRequested: false,
   };
 }
 
@@ -183,9 +190,10 @@ export interface StreamControllerOptions {
   remoteStreamListener?: RemoteStreamListener;
 
   /**
-   * The generation confirmation timeout, in milliseconds; defaults to 30000.
+   * Reports changes to the current result tracks for startup confirmation.
    */
-  generationTimeoutMs?: number;
+  onRemoteMediaChanged?: () => void;
+
 }
 
 /**
@@ -243,9 +251,9 @@ export class StreamController implements StreamControlling {
   private remoteVideoStatisticsListener?: DownlinkVideoStatisticsListener;
 
   /**
-   * The generation confirmation timeout, in milliseconds.
+   * The startup observer notified when the current result tracks change.
    */
-  private readonly generationTimeoutMs: number;
+  private readonly onRemoteMediaChanged?: () => void;
 
   /**
    * The remote audio playback volume, from 0 to 100.
@@ -271,7 +279,7 @@ export class StreamController implements StreamControlling {
 
     this.errorListener = options.errorListener ?? (() => { });
     this.remoteStreamListener = options.remoteStreamListener ?? (() => { });
-    this.generationTimeoutMs = options.generationTimeoutMs ?? 30_000;
+    this.onRemoteMediaChanged = options.onRemoteMediaChanged;
 
     // The transport owns RTC events and delegates incoming room messages to the room controller.
     this.rtcManager.setEventListener({
@@ -322,6 +330,13 @@ export class StreamController implements StreamControlling {
   }
 
   /**
+   * Whether the current connection successfully published local audio.
+   */
+  get hasPublishedLocalAudio(): boolean {
+    return this.state.localAudioPublished;
+  }
+
+  /**
    * Replaces the original-track observer and immediately reports the current binding without changing
    * RTC event ownership.
    */
@@ -338,6 +353,7 @@ export class StreamController implements StreamControlling {
    * Delivers the active result user's tracks to the observer while isolating track-access failures.
    */
   private notifyRemoteMedia(): void {
+    this.onRemoteMediaChanged?.();
     if (!this.remoteMediaListener) {
       return;
     }
@@ -452,7 +468,10 @@ export class StreamController implements StreamControlling {
 
     await beforePublish?.();
     ensureActive();
-    await this.publishLocalStream(includeLocalAudio);
+    await this.publishLocalStream(
+      includeLocalAudio,
+      ensureActive
+    );
   }
 
   /**
@@ -492,7 +511,7 @@ export class StreamController implements StreamControlling {
    * @param options.extraParams - Parameters merged into this start message without being retained.
    * @returns A promise that waits for sending and the remote result stream, independently of receipt ACKs.
    * @throws Throws synchronously for an invalid task ID, an unready room, a pending start, or a running
-   * task without restart. The returned promise rejects if sending fails or confirmation times out.
+   * task without restart. The returned promise rejects if sending fails or the task is stopped.
    */
   beginGeneration(
     options: StreamGenerationOptions
@@ -534,18 +553,6 @@ export class StreamController implements StreamControlling {
       reject,
       confirmationPending: false,
       onRemoteSubscribed: options.onRemoteSubscribed,
-      timeoutTimer: setTimeout(
-        () => {
-          this.rejectGenerationStart(
-            taskID,
-            new XmaxError(
-              XmaxErrorCode.timeout,
-              "Realtime generation start timed out",
-            ),
-          );
-        },
-        this.generationTimeoutMs
-      ),
     };
 
     this.state.generationTaskID = taskID;
@@ -611,21 +618,38 @@ export class StreamController implements StreamControlling {
   }
 
   /**
-   * Subscribes to the active result stream's audio after its first frame is displayable.
-   *
-   * @throws Rejects if generation is unconfirmed or RTC volume or subscription configuration fails.
+   * Requests result audio independently of the video subscription.
    */
   async activateRemoteAudio(): Promise<void> {
-    const remoteStream = this.state.generationTaskID
-      ? this.state.activeRemoteStream
-      : undefined;
-    if (!remoteStream) {
+    const state = this.state;
+    if (!state.generationTaskID) {
       throw new XmaxError(
         XmaxErrorCode.rtcError,
-        "Remote generation audio stream is unavailable",
+        "Remote generation audio stream is unavailable"
       );
     }
-    await this.subscribeRemoteAudio(remoteStream.userID);
+    state.remoteAudioRequested = true;
+    const userID = state.activeRemoteStream?.userID ?? state.botID;
+    if (userID) {
+      await this.subscribeRemoteAudio(userID);
+    }
+  }
+
+  /**
+   * Reads the current result publisher's audio for generation startup.
+   */
+  getStartupAudioTrack(): MediaStreamTrack | undefined {
+    const userID = this.state.activeRemoteStream?.userID;
+    if (!userID || !this.state.subscribedRemoteAudioUserIDs.has(userID)) {
+      return undefined;
+    }
+    if (this.rtcManager.getAudioTrackForStartup) {
+      return this.rtcManager.getAudioTrackForStartup(
+        userID,
+        this.remoteAudioVolumePercentage
+      );
+    }
+    return this.rtcManager.getRemoteAudioTrack(userID);
   }
 
   /**
@@ -757,7 +781,8 @@ export class StreamController implements StreamControlling {
    * Publishes local video and optional audio; rolls video publication back if audio publication fails.
    */
   private async publishLocalStream(
-    includeAudio: boolean
+    includeAudio: boolean,
+    ensureActive: () => void
   ): Promise<void> {
     if (!this.state.roomID) {
       throw new XmaxError(
@@ -765,19 +790,22 @@ export class StreamController implements StreamControlling {
         "Configure an RTC room before publishing the local stream",
       );
     }
+    const state = this.state;
     let publishedVideoInOperation = false;
     try {
       if (!this.state.localVideoPublished) {
         await this.rtcManager.publishLocalVideo();
+        ensureActive();
         this.state.localVideoPublished = true;
         publishedVideoInOperation = true;
       }
       if (includeAudio && !this.state.localAudioPublished) {
-        await this.rtcManager.publishLocalAudio();
-        this.state.localAudioPublished = true;
+        const published = await this.rtcManager.publishLocalAudio();
+        ensureActive();
+        this.state.localAudioPublished = published;
       }
     } catch (error) {
-      if (publishedVideoInOperation) {
+      if (publishedVideoInOperation && this.state === state) {
         await this.rollbackLocalVideoPublication();
       }
       throw XmaxError.from(error);
@@ -833,6 +861,11 @@ export class StreamController implements StreamControlling {
     }
 
     if (published) {
+      if (this.state.botID && trimmedUserID !== this.state.botID &&
+        (this.state.activeRemoteStream?.userID === this.state.botID ||
+          this.state.publishedRemoteUserIDs.has(this.state.botID))) {
+        return;
+      }
       await this.subscribeRemoteVideo(trimmedUserID);
       return;
     }
@@ -840,11 +873,13 @@ export class StreamController implements StreamControlling {
     this.state.subscribedRemoteUserIDs.delete(trimmedUserID);
     const activeStream = this.state.activeRemoteStream;
     if (activeStream?.userID === trimmedUserID) {
-      await this.unsubscribeRemoteAudio(trimmedUserID);
-      if (this.state.activeRemoteStream === activeStream) {
-        this.state.activeRemoteStream = undefined;
-        this.clearRemoteStream();
+      this.state.activeRemoteStream = undefined;
+      this.clearRemoteStream();
+      if (this.state.remoteAudioRequested) {
+        // Audio and video publication can change independently for the same bot.
+        return;
       }
+      await this.unsubscribeRemoteAudio(trimmedUserID);
     }
   }
 
@@ -858,6 +893,7 @@ export class StreamController implements StreamControlling {
     this.state.remoteVideoSubscriptions.clear();
     this.state.remoteVideoTracks.clear();
     this.state.activeRemoteStream = undefined;
+    this.state.remoteAudioSubscriptions.clear();
     this.clearRemoteStream();
   }
 
@@ -949,6 +985,12 @@ export class StreamController implements StreamControlling {
   ): void {
     const waiter = this.state.generationWaiter;
     const taskID = this.state.generationTaskID;
+    const { activeRemoteStream, botID, publishedRemoteUserIDs } = this.state;
+    if (userID !== botID &&
+      ((botID && publishedRemoteUserIDs.has(botID)) ||
+        (activeRemoteStream && activeRemoteStream.userID !== userID))) {
+      return;
+    }
     const stream = new RemoteStream({
       roomID: this.state.roomID,
       userID
@@ -965,7 +1007,7 @@ export class StreamController implements StreamControlling {
           videoTrack: track
         });
         if (this.state.generationTaskID === taskID) {
-          this.state.activeRemoteStream = stream;
+          this.setResultPublisher(stream);
           waiter.onRemoteSubscribed?.();
           this.notifyRemoteMedia();
         }
@@ -988,7 +1030,7 @@ export class StreamController implements StreamControlling {
           videoTrack: track
         });
         if (this.state.generationTaskID === taskID) {
-          this.state.activeRemoteStream = stream;
+          this.setResultPublisher(stream);
           this.notifyRemoteMedia();
         }
       } catch (error) {
@@ -998,38 +1040,100 @@ export class StreamController implements StreamControlling {
   }
 
   /**
-   * Subscribes to remote audio and applies the current volume using platform capabilities.
-   *
-   * Set the volume before subscribing where supported to avoid brief default-volume playback. Where
-   * volume control falls back to playback or mute, subscribe first and then mute so resumed playback
-   * does not override zero volume.
+   * Binds the result publisher and applies the audio request to the same user.
+   */
+  private setResultPublisher(
+    stream: RemoteStream
+  ): void {
+    this.state.activeRemoteStream = stream;
+    if (!this.state.remoteAudioRequested) {
+      return;
+    }
+    for (const userID of this.state.subscribedRemoteAudioUserIDs) {
+      if (userID !== stream.userID) {
+        void this.unsubscribeRemoteAudio(userID);
+      }
+    }
+    void this.subscribeRemoteAudio(stream.userID).catch(error => {
+      if (this.state.activeRemoteStream === stream) {
+        this.errorListener(XmaxError.from(error));
+      }
+    });
+  }
+
+  /**
+   * Requests audio once per publisher and applies volume before playback where supported.
    */
   private async subscribeRemoteAudio(
     userID: string
   ): Promise<void> {
-    if (this.state.subscribedRemoteAudioUserIDs.has(userID)) {
+    const state = this.state;
+    if (state.subscribedRemoteAudioUserIDs.has(userID)) {
       return;
     }
-    if (this.rtcManager.supportsRemoteAudioVolumeControl) {
-      this.rtcManager.setRemoteAudioVolume(
-        this.remoteAudioVolumePercentage,
-        userID
-      );
-      await this.rtcManager.subscribeRemoteAudio(
-        userID,
-        true
-      );
-    } else {
-      await this.rtcManager.subscribeRemoteAudio(
-        userID,
-        true
-      );
+    const pending = state.remoteAudioSubscriptions.get(userID);
+    if (pending) {
+      return pending;
+    }
+    const isCurrent = () => this.state === state && state.remoteAudioSubscriptions.get(userID) === operation;
+    const operation: Promise<void> = Promise.resolve().then(async () => {
+      if (isCurrent()) {
+        await this.completeRemoteAudioSubscription(
+          userID,
+          isCurrent
+        );
+      }
+    });
+    state.remoteAudioSubscriptions.set(
+      userID,
+      operation
+    );
+    try {
+      await operation;
+    } finally {
+      if (state.remoteAudioSubscriptions.get(userID) === operation) {
+        state.remoteAudioSubscriptions.delete(userID);
+      }
+    }
+  }
+
+  /**
+   * Commits audio subscription only while the result publisher and room still match.
+   */
+  private async completeRemoteAudioSubscription(
+    userID: string,
+    isCurrent: () => boolean
+  ): Promise<void> {
+    const canSetVolumeFirst = this.rtcManager.supportsRemoteAudioVolumeControl;
+    if (canSetVolumeFirst) {
       this.rtcManager.setRemoteAudioVolume(
         this.remoteAudioVolumePercentage,
         userID
       );
     }
-    this.state.subscribedRemoteAudioUserIDs.add(userID);
+    await this.rtcManager.subscribeRemoteAudio(
+      userID,
+      true
+    );
+    if (!isCurrent()) {
+      return;
+    }
+
+    const state = this.state;
+    if (state.activeRemoteStream && state.activeRemoteStream.userID !== userID) {
+      await this.performCleanup(
+        "Failed to unsubscribe audio from a replaced result publisher",
+        () => this.rtcManager.subscribeRemoteAudio(userID, false)
+      );
+      return;
+    }
+    if (!canSetVolumeFirst) {
+      this.rtcManager.setRemoteAudioVolume(
+        this.remoteAudioVolumePercentage,
+        userID
+      );
+    }
+    state.subscribedRemoteAudioUserIDs.add(userID);
     this.notifyRemoteMedia();
   }
 
@@ -1068,21 +1172,25 @@ export class StreamController implements StreamControlling {
     this.roomController.cancelGenerationCommands(currentTaskID);
 
     const waiter = this.state.generationWaiter;
-    const remoteAudioUserIDs = [...this.state.subscribedRemoteAudioUserIDs];
+    const remoteAudioUserIDs = new Set([
+      ...this.state.subscribedRemoteAudioUserIDs,
+      ...this.state.remoteAudioSubscriptions.keys(),
+    ]);
     this.state.generationTaskID = undefined;
     this.state.generationWaiter = undefined;
     this.state.activeRemoteStream = undefined;
     this.state.subscribedRemoteAudioUserIDs.clear();
+    this.state.remoteAudioSubscriptions.clear();
+    this.state.remoteAudioRequested = false;
 
     if (waiter) {
-      clearTimeout(waiter.timeoutTimer);
       waiter.reject(new XmaxError(
         XmaxErrorCode.cancelled,
         reason
       ));
     }
 
-    for (const userID of remoteAudioUserIDs.sort()) {
+    for (const userID of [...remoteAudioUserIDs].sort()) {
       await this.performCleanup(
         "取消订阅 RTC 远端音频失败 (Failed to Unsubscribe from RTC Remote Audio)",
         () => this.rtcManager.subscribeRemoteAudio(
@@ -1144,7 +1252,6 @@ export class StreamController implements StreamControlling {
       return;
     }
     this.state.generationWaiter = undefined;
-    clearTimeout(waiter.timeoutTimer);
     waiter.resolve();
   }
 
@@ -1160,7 +1267,6 @@ export class StreamController implements StreamControlling {
       return;
     }
     this.state.generationWaiter = undefined;
-    clearTimeout(waiter.timeoutTimer);
     waiter.reject(error);
   }
 
@@ -1178,6 +1284,8 @@ export class StreamController implements StreamControlling {
           `清理 RTC 远端生成流失败 (Failed to Clean Up RTC Remote Generation Stream)\n` +
           `└─ ${XmaxLogger.localized("原因：", "Reason: ")}${XmaxError.from(error).message}`,
       );
+    } finally {
+      this.onRemoteMediaChanged?.();
     }
   }
 

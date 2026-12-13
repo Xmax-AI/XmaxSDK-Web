@@ -123,40 +123,24 @@ describe("XmaxRealtimeGenerationManager", () => {
     await manager.reset();
   });
 
-  it("waits for confirmation and remote readiness before activating audio", async () => {
+  it("requests result audio while video confirmation is pending", async () => {
     const { manager, stream, options } = setup();
-    const confirmed = deferred<void>(), ready = deferred<void>();
+    const confirmed = deferred<void>();
+    const ready = deferred<void>();
+    const audio = deferred<void>();
     stream.beginGeneration.mockReturnValue(confirmed.promise);
+    stream.activateRemoteAudio.mockReturnValue(audio.promise);
     options.waitUntilRemoteReady.mockReturnValue(ready.promise);
-    const pending = manager.start(options);
+    const task = manager.start(options);
+    expect(stream.activateRemoteAudio).toHaveBeenCalledOnce();
     expect(options.waitUntilRemoteReady).not.toHaveBeenCalled();
+
     confirmed.resolve();
     await vi.waitFor(() => expect(options.waitUntilRemoteReady).toHaveBeenCalledOnce());
-    expect(stream.activateRemoteAudio).not.toHaveBeenCalled();
     ready.resolve();
-    await pending;
-    expect(stream.activateRemoteAudio).toHaveBeenCalledOnce();
+    await expect(task).resolves.toBe("task-test?os=web");
+    audio.resolve();
     await manager.reset();
-  });
-
-  it.each(["resolve", "reject"] as const)("cancels confirmation and ignores its late %s", async (outcome) => {
-    const { manager, stream, options, op } = setup();
-    const confirmed = deferred<void>();
-    const removed = vi.spyOn(op.signal, "removeEventListener");
-    stream.beginGeneration.mockReturnValue(confirmed.promise);
-    const pending = manager.start(options);
-    const rejected = expect(pending).rejects.toMatchObject({ code: XmaxErrorCode.cancelled });
-    op.abort.abort();
-    await rejected;
-    if (outcome === "resolve") confirmed.resolve();
-    else confirmed.reject(new Error("late error"));
-    await Promise.resolve();
-    expect(stream.activateRemoteAudio).not.toHaveBeenCalled();
-    expect(options.waitUntilRemoteReady).not.toHaveBeenCalled();
-    expect(stream.stopGeneration).toHaveBeenCalledOnce();
-    expect(removed).toHaveBeenCalledWith("abort", expect.any(Function));
-    await manager.reset();
-    expect(stream.stopGeneration).toHaveBeenCalledOnce();
   });
 
   it("retains the previous context when update signalling fails", async () => {
@@ -465,21 +449,45 @@ describe("XmaxRealtimeConnectionManager", () => {
     await manager.disconnect();
   });
 
-  it.each(["abort", "unmute", "timeout"])("cleans up remote readiness listeners on %s", async (outcome) => {
+  it("waits for the current video track after replacement", async () => {
+    const { manager, options, op } = setup();
+    await manager.connect(options);
+    const previous = Object.assign(new EventTarget(), { muted: true });
+    const current = Object.assign(new EventTarget(), { muted: true });
+    const stream = new RemoteStream({ roomID: "room", userID: "bot" });
+    manager.handleRemoteStreamBinding({ stream, videoTrack: previous as unknown as MediaStreamTrack });
+    let ready = false;
+    const pending = manager.waitUntilRemoteMediaReady(false, false, op.signal).then(() => { ready = true; });
+    manager.handleRemoteStreamBinding({ stream, videoTrack: current as unknown as MediaStreamTrack });
+    manager.notifyRemoteMediaChanged();
+
+    previous.muted = false;
+    previous.dispatchEvent(new Event("unmute"));
+    await Promise.resolve();
+    expect(ready).toBe(false);
+
+    current.muted = false;
+    current.dispatchEvent(new Event("unmute"));
+    await pending;
+    expect(ready).toBe(true);
+    await manager.disconnect();
+  });
+
+  it.each(["abort", "unmute"])("cleans up remote readiness listeners on %s", async (outcome) => {
     vi.useFakeTimers();
     const { manager, options, op } = setup();
     await manager.connect(options);
     const media = Object.assign(new EventTarget(), { muted: true }) as MediaStreamTrack;
     const removed = vi.spyOn(media, "removeEventListener");
     manager.handleRemoteStreamBinding({ stream: new RemoteStream({ roomID: "room", userID: "bot" }), videoTrack: media });
-    const pending = manager.waitUntilRemoteTrackReady(5000, op.signal);
+    const pending = manager.waitUntilRemoteMediaReady(false, false, op.signal);
     if (outcome === "abort") {
       const rejected = expect(pending).rejects.toMatchObject({ code: XmaxErrorCode.cancelled });
       op.abort.abort();
       await rejected;
     } else {
-      if (outcome === "unmute") media.dispatchEvent(new Event("unmute"));
-      else await vi.advanceTimersByTimeAsync(5000);
+      Object.assign(media, { muted: false });
+      media.dispatchEvent(new Event("unmute"));
       await pending;
     }
     expect(removed).toHaveBeenCalledWith("unmute", expect.any(Function));

@@ -51,7 +51,7 @@ class RtcManagingStub implements RtcManaging {
   }
   async publishLocalVideo(): Promise<void> {}
   async unpublishLocalVideo(): Promise<void> {}
-  async publishLocalAudio(): Promise<void> {}
+  async publishLocalAudio(): Promise<boolean> { return false; }
   async unpublishLocalAudio(): Promise<void> {}
   async subscribeRemoteVideo(): Promise<MediaStreamTrack | undefined> {
     return undefined;

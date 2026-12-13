@@ -65,11 +65,6 @@ import type { XmaxRealtimeConnectionManager } from "./XmaxRealtimeConnectionMana
 import type { XmaxRealtimeGenerationManager } from "./XmaxRealtimeGenerationManager";
 
 /**
- * The remote first-frame wait limit, in milliseconds; timeout logs a warning without failing generation.
- */
-const REMOTE_FIRST_FRAME_TIMEOUT_MS = 5_000;
-
-/**
  * The original L1 baseline and active quality level. Automatic adaptation does not replace the baseline.
  */
 interface QualityState {
@@ -1483,7 +1478,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           context,
           false,
           options.faceRestoration ?? false,
-          extraParams,
+          extraParams
         );
       },
       startedAt
@@ -1520,7 +1515,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           this.generationManager.validateContext(options.context),
           true,
           options.faceRestoration ?? false,
-          extraParams,
+          extraParams
         );
       },
       startedAt
@@ -1892,7 +1887,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
     context: RealtimeContext,
     restart: boolean,
     faceRestoration: boolean,
-    extraParams?: RealtimeExtraParams,
+    extraParams?: RealtimeExtraParams
   ): Promise<RealtimeMediaStream> {
     token.setFailureScope(RealtimeTerminationScope.connection);
     const sessionID = this.connectionManager.currentSessionID;
@@ -1918,6 +1913,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       initialLevel
     );
 
+    const requiresRemoteAudio = this.streamController.hasPublishedLocalAudio;
     const startupAttempt = this.timing.attempt;
     let signalSent = false;
     let remoteSubscribed = false;
@@ -1931,10 +1927,12 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       ...this.resolveGenerationFormat(videoFormat),
       signal: token.signal,
       ensureCurrent: () => token.ensureCurrent(),
-      waitUntilRemoteReady: () => this.connectionManager.waitUntilRemoteTrackReady(
-        REMOTE_FIRST_FRAME_TIMEOUT_MS,
-        token.signal,
+      waitUntilRemoteReady: (staticVideo) => this.connectionManager.waitUntilRemoteMediaReady(
+        staticVideo,
+        requiresRemoteAudio,
+        token.signal
       ),
+      requiresRemoteAudio,
       onRemoteSubscribed: () => {
         token.ensureCurrent();
         if (remoteSubscribed) {
@@ -1969,6 +1967,20 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
 
     token.ensureCurrent();
 
+    const staticVideo = extraParams?.static_generate === true;
+    while (!this.connectionManager.isRemoteMediaReady(
+      staticVideo,
+      requiresRemoteAudio
+    )) {
+      await this.connectionManager.waitUntilRemoteMediaReady(
+        staticVideo,
+        requiresRemoteAudio,
+        token.signal
+      );
+      token.ensureCurrent();
+      mediaReadyAt = performance.now();
+    }
+
     this.downlinkQualityController?.stop();
     this.downlinkQualityState = {
       taskID,
@@ -1996,6 +2008,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       startupAttempt,
       mediaReadyAt
     );
+    token.ensureCurrent();
     return this.connectionManager.makeRemoteStream();
   }
 

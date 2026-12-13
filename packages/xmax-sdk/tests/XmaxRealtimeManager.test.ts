@@ -150,6 +150,15 @@ class CameraControllingStub implements CameraControlling {
 
 /** 传输层桩：记录全部调用，生成确认由测试手动控制。 */
 class StreamControllingStub implements StreamControlling {
+  hasPublishedLocalAudio = false;
+  private readonly resultAudioTrack = Object.assign(new EventTarget(), {
+    kind: "audio", muted: false, readyState: "live",
+  }) as MediaStreamTrack;
+
+  getStartupAudioTrack(): MediaStreamTrack | undefined {
+    return this.hasPublishedLocalAudio ? this.resultAudioTrack : undefined;
+  }
+
   remoteMediaListener?: (tracks?: RemoteMediaTracks) => void;
   setRemoteMediaListener(listener?: (tracks?: RemoteMediaTracks) => void): void { this.remoteMediaListener = listener; }
   async updateCredentials(): Promise<void> {}
@@ -211,6 +220,7 @@ class StreamControllingStub implements StreamControlling {
       throw this.failConnect;
     }
     this.connectCalls.push({ connection, includeLocalAudio });
+    this.hasPublishedLocalAudio = includeLocalAudio;
     ensureActive();
     completeRtcJoin?.();
     await beforePublish?.();
@@ -219,6 +229,19 @@ class StreamControllingStub implements StreamControlling {
 
   async disconnect(): Promise<void> {
     this.disconnectCalls += 1;
+    this.hasPublishedLocalAudio = false;
+  }
+
+  onGenerationConfirmed?: () => void;
+
+  bindResultTrack(manager: XmaxRealtimeManager): void {
+    const connection = manager["connectionManager"];
+    this.onGenerationConfirmed = () => {
+      const track = connection.makeRemoteStream().videoTrack!;
+      track.mediaStreamTrack ??= Object.assign(new EventTarget(), {
+        kind: "video", muted: false, readyState: "live",
+      }) as MediaStreamTrack;
+    };
   }
 
   beginGeneration(options: StreamGenerationOptions): Promise<void> {
@@ -228,7 +251,7 @@ class StreamControllingStub implements StreamControlling {
     this.beginCalls.push(options);
     const deferred = makeDeferred<void>();
     this.confirmationDeferreds.push(deferred);
-    return deferred.promise;
+    return deferred.promise.then(() => this.onGenerationConfirmed?.());
   }
 
   async activateRemoteAudio(): Promise<void> {
@@ -328,6 +351,7 @@ function makeManager(model = "test-trtc", adaptiveQualityEnabled = true) {
       rtcManager: rtc as unknown as RtcManaging,
     },
   );
+  stream.bindResultTrack(manager);
   return { manager, camera, stream, session, rtc };
 }
 
@@ -2739,20 +2763,37 @@ describe("XmaxRealtimeManager launch timing", () => {
 });
 
 describe("XmaxRealtimeManager first generation heartbeat", () => {
-  it.each([RtcProvider.agora, RtcProvider.vertc] as const)("starts the %s session heartbeat when the result track unmutes without an SDK view", async provider => {
+  it.each([
+    [RtcProvider.agora, false, false, false],
+    [RtcProvider.agora, true, false, false],
+    [RtcProvider.agora, true, true, false],
+    [RtcProvider.agora, true, true, true],
+    [RtcProvider.vertc, true, true, false],
+    [RtcProvider.trtc, true, true, false],
+  ] as const)("waits for tracks on %s (microphone enabled: %s, audio published: %s, preconnected: %s)", async (
+    provider,
+    microphoneEnabled,
+    audioPublished,
+    preconnected
+  ) => {
     const { camera, session } = makeManager();
+    camera.useMicrophone = microphoneEnabled;
     const startHeartbeat = vi.spyOn(session, "startHeartbeat");
     const remoteTrack = Object.assign(new EventTarget(), { kind: "video", muted: true });
     const observeTrack = vi.spyOn(remoteTrack, "addEventListener");
+    const audio = Object.assign(new EventTarget(), { kind: "audio", muted: true });
+    let subscribedAudio: MediaStreamTrack | undefined;
     let listener: RtcEventListener | undefined;
     const rtc = {
       isInitialized: true, initialize: async () => {}, destroy: async () => {}, setExternalMediaTracks: async () => {},
       configureVideoEncoding: async () => {}, joinRoom: async () => {}, leaveRoom: async () => {},
       publishLocalVideo: async () => {}, unpublishLocalVideo: async () => {},
-      publishLocalAudio: async () => {}, unpublishLocalAudio: async () => {},
+      publishLocalAudio: vi.fn(async () => audioPublished), unpublishLocalAudio: async () => {},
       setEventListener: (value: RtcEventListener) => { listener = value; },
       subscribeRemoteVideo: async (_userID: string, enabled: boolean) => enabled ? remoteTrack : undefined,
-      subscribeRemoteAudio: async () => {}, setRemoteAudioVolume: () => {}, getRemoteAudioTrack: () => undefined,
+      subscribeRemoteAudio: vi.fn(async () => {}),
+      setRemoteAudioVolume: () => {},
+      getRemoteAudioTrack: () => subscribedAudio,
       supportsRemoteAudioVolumeControl: true,
       sendRoomMessage: async (message: string) => {
         const command = JSON.parse(message);
@@ -2763,16 +2804,24 @@ describe("XmaxRealtimeManager first generation heartbeat", () => {
     };
     vi.spyOn(session, "createSession").mockResolvedValue(new RealtimeSession({
       id: "session-1",
-      connection: { provider, roomID: "room", appID: "app", userID: "user", roomToken: "token", botID: "bot" },
+      connection: provider === RtcProvider.trtc
+        ? new RealtimeSessionConnection({
+          provider, roomID: "room", sdkAppID: "app", userID: "user", userSig: "sig", privateMapKey: "key", botID: "bot",
+        })
+        : { provider, roomID: "room", appID: "app", userID: "user", roomToken: "token", botID: "bot" },
     }));
     const manager = new XmaxRealtimeManager(new RealtimeConfiguration({ model: RealtimeModel.x2_2, provider }), {
       cameraController: camera, sessionService: session, rtcManager: rtc as unknown as RtcManaging,
     });
     const localStream = makeLocalStream(camera);
     try {
+      if (preconnected) {
+        await manager.connect(localStream);
+      }
       const pending = manager.startGeneration({ localStream, context: testContext });
       void pending.catch(() => {});
       await vi.waitFor(() => expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting));
+      await vi.waitFor(() => expect(rtc.subscribeRemoteAudio).toHaveBeenCalledWith("bot", true));
       listener?.onRemoteVideoPublished("bot", true);
       await vi.waitFor(() => expect(observeTrack).toHaveBeenCalledWith("unmute", expect.any(Function)));
       expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.starting);
@@ -2780,11 +2829,84 @@ describe("XmaxRealtimeManager first generation heartbeat", () => {
 
       remoteTrack.muted = false;
       remoteTrack.dispatchEvent(new Event("unmute"));
+      expect(rtc.publishLocalAudio).toHaveBeenCalledTimes(microphoneEnabled ? 1 : 0);
+      if (audioPublished) {
+        await Promise.resolve();
+        expect(startHeartbeat).not.toHaveBeenCalled();
+
+        subscribedAudio = audio as unknown as MediaStreamTrack;
+        listener?.onRemoteAudioTrackChanged?.("bot");
+        expect(startHeartbeat).not.toHaveBeenCalled();
+
+        audio.muted = false;
+        audio.dispatchEvent(new Event("unmute"));
+      }
       expect((await pending).videoTrack?.mediaStreamTrack).toBe(remoteTrack);
       expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.generating);
       expect(startHeartbeat).toHaveBeenCalledOnce();
     } finally {
       await manager.close();
+    }
+  });
+
+  it.each([false, true])("uses a single startup deadline with a connected session: %s", async connected => {
+    vi.useFakeTimers();
+    const { manager, camera, stream, session } = makeManager();
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => Date.now());
+    const localStream = makeLocalStream(camera);
+    try {
+      if (connected) {
+        await manager.connect(localStream);
+        await vi.advanceTimersByTimeAsync(60_000);
+      } else {
+        const create = session.createSession.bind(session);
+        vi.spyOn(session, "createSession").mockImplementation(async () => {
+          await new Promise(resolve => setTimeout(resolve, 20_000));
+          return create();
+        });
+      }
+
+      const pending = manager.startGeneration({ localStream, context: testContext });
+      let code: XmaxErrorCode | undefined;
+      const failure = pending.catch((error: XmaxError) => { code = error.code; });
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(stream.beginCalls).toHaveLength(1);
+      expect(code).toBeUndefined();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await failure;
+      expect(code).toBe(XmaxErrorCode.timeout);
+      expect(session.heartbeatSessionID).toBeUndefined();
+      expect(session.closedSessionIDs).toEqual(["session-1"]);
+      expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.ready);
+    } finally {
+      await manager.close();
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects startup on the deadline and closes a session returned afterward", async () => {
+    vi.useFakeTimers();
+    const { manager, camera, stream, session } = makeManager();
+    const response = makeDeferred<RealtimeSession>();
+    const create = vi.spyOn(session, "createSession").mockReturnValue(response.promise);
+    const localStream = makeLocalStream(camera);
+    try {
+      const pending = manager.startGeneration({ localStream, context: testContext });
+      const rejected = expect(pending).rejects.toMatchObject({ code: XmaxErrorCode.timeout });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await rejected;
+      expect(create).toHaveBeenCalledOnce();
+      expect(stream.connectCalls).toHaveLength(0);
+
+      response.resolve(session.session);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.closedSessionIDs).toEqual(["session-1"]);
+      expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.ready);
+    } finally {
+      await manager.close();
+      vi.useRealTimers();
     }
   });
 
@@ -2818,6 +2940,7 @@ describe("XmaxRealtimeManager first generation heartbeat", () => {
         apiService: api as unknown as ApiServicing,
         cameraController: camera, streamController: stream, rtcManager: rtc as unknown as RtcManaging,
       });
+      stream.bindResultTrack(manager);
       const localStream = makeLocalStream(camera);
       await manager.connect(localStream);
       expect(api.post).toHaveBeenCalledWith("/session", { model: "test-trtc", provider: RtcProvider.trtc });
@@ -3754,7 +3877,7 @@ describe("XmaxRealtimeManager 断连与关闭", () => {
 
     expect(remove).toHaveBeenCalledWith("unmute", expect.any(Function));
     expect(stream.stopGenerationCalls).toEqual([stream.beginCalls[0]!.taskID]);
-    expect(stream.activateAudioCalls).toBe(0);
+    expect(stream.activateAudioCalls).toBe(1);
     expect(manager.currentState.connectionState).toBe(RealtimeConnectionState.ready);
   });
 

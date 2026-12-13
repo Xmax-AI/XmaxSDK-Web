@@ -426,8 +426,9 @@ export interface XmaxRealtimeManaging {
    * Connects if needed and starts generation.
    *
    * Updates conditions when generation is already active. The first task requires a context;
-   * later calls may reuse cached conditions. The state enters generating after RTC confirms the
-   * result stream.
+   * later calls may reuse cached conditions. A new task has 30 seconds to connect and confirm the
+   * required result tracks. Generating begins when the result video is ready. A connection that
+   * published a local audio track also waits for result audio.
    *
    * RTC control messages retry in the background until acknowledged or their six-second retry budget
    * ends. Missing ACKs do not delay this operation or change generation and rendering readiness.

@@ -52,17 +52,17 @@ export interface RealtimeTiming {
   readonly startSignalSubmissionMs?: number;
 
   /**
-   * The time from signal submission until the remote stream is ready for presentation.
+   * The time from sending the start command until the remote video subscription is bound.
    */
   readonly remoteStreamWaitMs?: number;
 
   /**
-   * The time from subscribing to the result stream until RTC confirms startup.
+   * The time from binding remote video until the required result tracks are ready.
    */
   readonly firstFrameMs?: number;
 
   /**
-   * The elapsed time from the generation request through first-frame readiness or startup failure.
+   * The elapsed time from the generation request through result-track readiness or startup failure.
    */
   readonly totalMs?: number;
 }

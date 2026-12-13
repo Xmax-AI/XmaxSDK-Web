@@ -120,7 +120,8 @@ export class XmaxRealtimeGenerationManager {
    * @param options.paddingContain - Whether the server contains the input within the canvas.
    * @param options.signal - The startup cancellation signal.
    * @param options.ensureCurrent - The operation-validity check.
-   * @param options.waitUntilRemoteReady - The remote-stream readiness wait.
+   * @param options.waitUntilRemoteReady - The wait for the required result tracks.
+   * @param options.requiresRemoteAudio - Whether a failure to subscribe to result audio fails startup.
    * @param options.onRemoteSubscribed - Records when the result stream is bound.
    * @param options.onMediaReady - Records when the result stream has satisfied startup confirmation.
    * @param options.context - The generation conditions; omission reuses cached conditions.
@@ -139,7 +140,10 @@ export class XmaxRealtimeGenerationManager {
       paddingContain?: boolean;
       signal: AbortSignal;
       ensureCurrent: () => void;
-      waitUntilRemoteReady: () => Promise<void>;
+      waitUntilRemoteReady: (
+        staticVideo: boolean
+      ) => Promise<void>;
+      requiresRemoteAudio?: boolean;
       onRemoteSubscribed?: () => void;
       onMediaReady?: () => void;
       context?: RealtimeContext;
@@ -175,8 +179,18 @@ export class XmaxRealtimeGenerationManager {
         onRemoteSubscribed: options.onRemoteSubscribed,
         extraParams: options.extraParams,
       });
+      const audio = this.streamController.activateRemoteAudio();
+      void audio.catch(error => {
+        if (!options.requiresRemoteAudio && !options.signal.aborted) {
+          XmaxLogger.realtime.warning(() => "Unable to subscribe to result audio: " + XmaxError.from(error).message);
+        }
+      });
+
+      const staticVideo = options.extraParams?.static_generate === true;
       await this.awaitConfirmation(
-        confirmation,
+        options.requiresRemoteAudio && !staticVideo
+          ? Promise.all([confirmation, audio]).then(() => { })
+          : confirmation,
         options.signal
       );
       options.ensureCurrent();
@@ -184,30 +198,55 @@ export class XmaxRealtimeGenerationManager {
       options.onRemoteSubscribed?.();
       options.ensureCurrent();
 
-      // Enable interaction after static-task confirmation so trajectories can produce the first frame.
-      if (options.extraParams?.static_generate !== true) {
-        await options.waitUntilRemoteReady();
+      // Static generation can require interaction before it publishes its first frame.
+      if (staticVideo) {
+        this.enableInteraction(
+          taskID,
+          options.videoFormat
+        );
       }
+      const remoteReady = options.waitUntilRemoteReady(staticVideo);
+      await this.awaitConfirmation(
+        options.requiresRemoteAudio && staticVideo
+          ? Promise.all([remoteReady, audio]).then(() => { })
+          : remoteReady,
+        options.signal
+      );
       options.ensureCurrent();
+      if (!staticVideo) {
+        this.enableInteraction(
+          taskID,
+          options.videoFormat
+        );
+      }
       options.onMediaReady?.();
       options.ensureCurrent();
-
-      await this.streamController.activateRemoteAudio();
-      options.ensureCurrent();
-
-      this.interactionController.startInteraction(
-        taskID,
-        options.videoFormat
-      );
-      this.renderController.setInteractionEnabled(
-        true,
-        options.videoFormat
-      );
       return taskID;
     } catch (error) {
-      await this.stop(taskID);
+      if (options.signal.aborted) {
+        void this.stop(taskID);
+      } else {
+        await this.stop(taskID);
+      }
       throw error;
     }
+  }
+
+  /**
+   * Enables interaction using the current task's local video geometry.
+   */
+  private enableInteraction(
+    taskID: string,
+    videoFormat: RealtimeVideoFormat
+  ): void {
+    this.interactionController.startInteraction(
+      taskID,
+      videoFormat
+    );
+    this.renderController.setInteractionEnabled(
+      true,
+      videoFormat
+    );
   }
 
   /**

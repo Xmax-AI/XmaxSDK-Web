@@ -684,11 +684,13 @@ export class VeRtcManager implements RtcManaging {
 
   /**
    * Publishes the supplied audio track and remembers its publication across room recovery.
+   *
+   * @returns Whether a local audio track is published.
    */
-  async publishLocalAudio(): Promise<void> {
+  async publishLocalAudio(): Promise<boolean> {
     const engine = this.requireEngine();
     if (!this.externalAudio) {
-      return;
+      return false;
     }
     this.audioRequested = true;
     const version = this.roomVersion;
@@ -701,6 +703,7 @@ export class VeRtcManager implements RtcManaging {
       throw this.cancelled();
     }
     await this.run(() => engine.publishStream(this.sdk!.MediaType.AUDIO));
+    return true;
   }
 
   /**

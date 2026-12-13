@@ -671,11 +671,15 @@ describe("TrtcRtcManager", () => {
     expect(cleared).toBeUndefined();
   });
 
-  it("maps remote audio subscription to mute control", async () => {
+  it("requests audio before the bot publishes and subscribes when it becomes available", async () => {
     const { manager, engine } = makeManager();
     await manager.initialize();
+    await manager.joinRoom(joinConfig);
 
     await manager.subscribeRemoteAudio("bot001", true);
+    expect(engine.muteRemoteAudioCalls).toEqual([]);
+    engine.emit("remote-audio-available", { userId: "bot001" });
+    await vi.waitFor(() => expect(engine.muteRemoteAudioCalls).toEqual([["bot001", false]]));
     await manager.subscribeRemoteAudio("bot001", false);
     expect(engine.muteRemoteAudioCalls).toEqual([
       ["bot001", false],
@@ -720,8 +724,12 @@ describe("TrtcRtcManager", () => {
       const { manager, engine } = makeManager();
       await manager.initialize();
 
+      await manager.joinRoom(joinConfig);
+      engine.emit("remote-audio-available", { userId: "bot001" });
       manager.setRemoteAudioVolume(0, "bot001");
+      expect(() => manager.getAudioTrackForStartup("bot001", 0)).toThrow("nonzero playback volume");
       manager.setRemoteAudioVolume(80, "bot001");
+      expect(manager.getAudioTrackForStartup("bot001", 80)).toBe(engine.remoteAudioTrack);
 
       // iOS 不走音量接口：0 降级为静音，非 0 恢复播放。
       expect(engine.volumeCalls).toEqual([]);

@@ -388,11 +388,17 @@ For camera input, bind the returned video track to a preview view. The SDK enter
 `ready` after it has received a valid frame and the preview view is bound; observe
 this through `setStateListener`.
 
-`startGeneration()` returns the confirmed RTC result stream. The SDK enters
+`startGeneration()` uses one 30-second deadline for a new task, including any
+connection setup and the wait for the result tracks. The SDK subscribes to
+result audio and video independently. It enters
 `RealtimeConnectionState.generating` and starts the HTTP session heartbeat
-without waiting for a video component. With local video input, the SDK subscribes
-to the result video and waits briefly for its track to unmute. Server-driven static
-generation proceeds after subscription so interaction can produce the first frame.
+when the required tracks are receiving media. If the connection published a
+local audio track, startup also waits for result audio. This covers the camera
+microphone, a video file's audio track, and external sources that supply audio.
+Server-driven static generation allows interaction when the video track is
+bound so the app can trigger the first frame. On TRTC platforms where zero
+volume stops audio reception, use a nonzero remote volume when publishing
+local audio.
 
 For a loading indicator tied to visible video, observe first-frame presentation
 in your player.

@@ -868,12 +868,14 @@ export class AgoraRtcManager implements RtcManaging {
 
   /**
    * Publishes the supplied audio track and remembers its publication across room recovery.
+   *
+   * @returns Whether a local audio track is published.
    */
-  async publishLocalAudio(): Promise<void> {
+  async publishLocalAudio(): Promise<boolean> {
     const client = this.requireClient();
     const audio = this.externalAudio;
     if (!audio) {
-      return;
+      return false;
     }
     this.audioPublishRequested = true;
     await this.rejoinOperation;
@@ -883,6 +885,7 @@ export class AgoraRtcManager implements RtcManaging {
     if (!client.localTracks.includes(audio)) {
       await this.run(() => client.publish(audio));
     }
+    return true;
   }
 
   /**

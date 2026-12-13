@@ -127,9 +127,10 @@ export interface RtcManaging {
   /**
    * Publishes the prepared audio track when supplied.
    *
+   * @returns Whether a local audio track is published.
    * @throws Rejects if publication fails.
    */
-  publishLocalAudio(): Promise<void>;
+  publishLocalAudio(): Promise<boolean>;
 
   /**
    * Unpublishes local audio while retaining the prepared track.
@@ -163,6 +164,14 @@ export interface RtcManaging {
    */
   getRemoteAudioTrack(
     userID: string
+  ): MediaStreamTrack | undefined;
+
+  /**
+   * Reads the receiving audio track for startup on adapters with platform-specific playback controls.
+   */
+  getAudioTrackForStartup?(
+    userID: string,
+    volume: number
   ): MediaStreamTrack | undefined;
 
   /**

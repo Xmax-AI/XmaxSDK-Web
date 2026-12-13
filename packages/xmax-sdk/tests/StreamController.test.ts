@@ -75,12 +75,13 @@ class RtcManagingStub implements RtcManaging {
   async unpublishLocalVideo(): Promise<void> {
     this.unpublishLocalVideoCalls += 1;
   }
-  async publishLocalAudio(): Promise<void> {
+  async publishLocalAudio(): Promise<boolean> {
     if (this.failNextPublishAudio) {
       this.failNextPublishAudio = false;
       throw new XmaxError(XmaxErrorCode.mediaError, "microphone busy");
     }
     this.publishLocalAudioCalls += 1;
+    return true;
   }
   async unpublishLocalAudio(): Promise<void> {
     this.unpublishLocalAudioCalls += 1;
@@ -131,7 +132,7 @@ const videoFormat = new RealtimeVideoFormat({ width: 832, height: 1472, fps: 30 
 const context = new RealtimeContext({ prompt: "a cat" });
 const noopEnsureActive = () => {};
 
-function makeStream(options?: { generationTimeoutMs?: number }) {
+function makeStream() {
   const rtc = new RtcManagingStub();
   const roomController = new RoomController({
     rtcManager: rtc,
@@ -144,7 +145,6 @@ function makeStream(options?: { generationTimeoutMs?: number }) {
     roomController,
     errorListener: (error) => errors.push(error),
     remoteStreamListener: (binding) => bindings.push(binding),
-    generationTimeoutMs: options?.generationTimeoutMs,
   });
   return { controller, rtc, bindings, errors };
 }
@@ -653,22 +653,6 @@ describe("StreamController", () => {
     expect(bindings[0]?.stream.userID).toBe("bot-other");
   });
 
-  it("times out generation confirmation", async () => {
-    const { controller } = makeStream({ generationTimeoutMs: 5 });
-    await controller.connect(connection, false, noopEnsureActive);
-
-    const confirmation = controller.beginGeneration({
-      taskID: "task-001",
-      videoFormat,
-      context,
-    });
-    await expect(confirmation).rejects.toMatchObject({
-      code: XmaxErrorCode.timeout,
-    });
-    expect(() => controller.beginGeneration({ taskID: "task-002", videoFormat, context }))
-      .toThrow("Realtime generation is already active");
-    await controller.disconnect();
-  });
 
   it("cleans up when the start signal fails to send", async () => {
     const { controller, rtc } = makeStream();
@@ -789,7 +773,31 @@ describe("StreamController", () => {
     await controller.disconnect();
   });
 
-  it("clears the remote stream when the bot unpublishes", async () => {
+  it("requests the declared bot's audio before video confirmation", async () => {
+    const { controller, rtc, bindings } = makeStream();
+    await controller.connect(connection, false, noopEnsureActive);
+    let resolveVideo!: (video: MediaStreamTrack) => void;
+    const videoSubscription = new Promise<MediaStreamTrack>(resolve => { resolveVideo = resolve; });
+    vi.spyOn(rtc, "subscribeRemoteVideo").mockImplementation(async (userID, subscribe) =>
+      subscribe && userID === "bot001" ? videoSubscription : undefined
+    );
+
+    const confirmation = controller.beginGeneration({ taskID: "task-001", videoFormat, context });
+    emitRemoteVideo(rtc, "bot001", true);
+    await controller.activateRemoteAudio();
+
+    expect(rtc.subscribeRemoteAudioCalls).toEqual([["bot001", true]]);
+    emitRemoteVideo(rtc, "other-user", true);
+    expect(rtc.subscribeRemoteVideo).not.toHaveBeenCalledWith("other-user", true);
+    expect(bindings).toHaveLength(0);
+
+    resolveVideo(rtc.remoteVideoTrack);
+    await confirmation;
+    expect(bindings[0]?.stream.userID).toBe("bot001");
+    await controller.disconnect();
+  });
+
+  it("clears the remote video when the bot unpublishes while keeping the audio subscription", async () => {
     const { controller, rtc, bindings } = makeStream();
     await controller.connect(connection, false, noopEnsureActive);
     const confirmation = controller.beginGeneration({
@@ -806,7 +814,8 @@ describe("StreamController", () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
     expect(bindings[bindings.length - 1]).toBeNull();
-    expect(rtc.subscribeRemoteAudioCalls).toContainEqual(["bot001", false]);
+    expect(rtc.subscribeRemoteAudioCalls).toEqual([["bot001", true]]);
+    await controller.disconnect();
   });
 
   it("sends condition updates, target size changes and tracks through the room", async () => {

@@ -111,6 +111,11 @@ export interface StreamGenerationOptions {
 export interface StreamControlling {
 
   /**
+   * Whether the current connection successfully published local audio.
+   */
+  readonly hasPublishedLocalAudio: boolean;
+
+  /**
    * Observes the active result tracks and audio-track changes; undefined clears the binding without
    * changing subscriptions or playback volume.
    */
@@ -211,11 +216,16 @@ export interface StreamControlling {
   ): Promise<void>;
 
   /**
-   * Subscribes to the active result stream's audio after its first frame is displayable.
+   * Requests result audio from the expected bot and follows the accepted video publisher.
    *
-   * @throws Rejects if generation is unconfirmed or RTC volume or subscription configuration fails.
+   * @throws Rejects if there is no active task or RTC audio configuration fails.
    */
   activateRemoteAudio(): Promise<void>;
+
+  /**
+   * Reads the subscribed audio track of the current result publisher for startup confirmation.
+   */
+  getStartupAudioTrack?(): MediaStreamTrack | undefined;
 
   /**
    * Sends updated generation conditions without waiting for a service receipt ACK.

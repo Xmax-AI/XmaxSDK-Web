@@ -198,6 +198,21 @@ export class TrtcRtcManager implements RtcManaging {
   }
 
   /**
+   * Publishers that announced an audio track in the current room.
+   */
+  private readonly remoteAudioPublishers = new Set<string>();
+
+  /**
+   * Users whose audio should be subscribed when published.
+   */
+  private readonly remoteAudioRequests = new Set<string>();
+
+  /**
+   * Users whose subscription is muted through playback control on this platform.
+   */
+  private readonly playbackMutedAudio = new Set<string>();
+
+  /**
    * Initializes one client per adapter and shares simultaneous calls on that adapter.
    */
   async initialize(): Promise<void> {
@@ -263,6 +278,9 @@ export class TrtcRtcManager implements RtcManaging {
     this.externalVideo = undefined;
     this.externalAudio = undefined;
     this.isInRoom = false;
+    this.remoteAudioPublishers.clear();
+    this.remoteAudioRequests.clear();
+    this.playbackMutedAudio.clear();
 
     this.removeStatsListeners?.();
     this.removeStatsListeners = undefined;
@@ -468,6 +486,9 @@ export class TrtcRtcManager implements RtcManaging {
     }
 
     this.isInRoom = false;
+    this.remoteAudioPublishers.clear();
+    this.remoteAudioRequests.clear();
+    this.playbackMutedAudio.clear();
     const promise = pending
       ? pending.promise.then(() => this.exitEngineRoom(engine), () => { })
       : this.exitEngineRoom(engine);
@@ -571,14 +592,17 @@ export class TrtcRtcManager implements RtcManaging {
    * Publishes the supplied audio track when available.
    *
    * @throws Rejects for an uninitialized engine or a publication failure.
+   *
+   * @returns Whether a local audio track is published.
    */
-  async publishLocalAudio(): Promise<void> {
+  async publishLocalAudio(): Promise<boolean> {
     const engine = this.requireEngine();
     if (!this.externalAudio) {
-      return;
+      return false;
     }
     try {
       await engine.updateLocalAudio({ publish: true });
+      return true;
     } catch (error) {
       throw this.mapError(error);
     }
@@ -644,11 +668,23 @@ export class TrtcRtcManager implements RtcManaging {
     subscribe: boolean
   ): Promise<void> {
     const engine = this.requireEngine();
+    if (subscribe) {
+      this.remoteAudioRequests.add(userID);
+      if (!this.remoteAudioPublishers.has(userID)) {
+        return;
+      }
+    } else {
+      this.remoteAudioRequests.delete(userID);
+      this.playbackMutedAudio.delete(userID);
+    }
     try {
       await engine.muteRemoteAudio(
         userID,
         !subscribe
       );
+      if (this.engine === engine && this.isInRoom) {
+        this.eventListener?.onRemoteAudioTrackChanged?.(userID);
+      }
     } catch (error) {
       throw this.mapError(error);
     }
@@ -678,6 +714,26 @@ export class TrtcRtcManager implements RtcManaging {
   }
 
   /**
+   * Reads result audio for startup while preserving the platform's playback mute.
+   *
+   * @param userID - The result publisher.
+   * @param volume - The current playback volume, from 0 to 100.
+   * @throws A media error when zero volume stops the platform from receiving audio.
+   */
+  getAudioTrackForStartup(
+    userID: string,
+    volume: number
+  ): MediaStreamTrack | undefined {
+    if (!this.supportsRemoteAudioVolumeControl && volume === 0) {
+      throw new XmaxError(
+        XmaxErrorCode.mediaError,
+        "Waiting for result audio requires a nonzero playback volume on this TRTC platform"
+      );
+    }
+    return this.requireEngine().getAudioTrack(userID) ?? undefined;
+  }
+
+  /**
    * Sets a remote user's playback volume.
    *
    * On iOS Safari and WKWebView, zero stops subscription playback and nonzero restores it. Restoring
@@ -692,10 +748,22 @@ export class TrtcRtcManager implements RtcManaging {
     const engine = this.requireEngine();
     const normalized = Math.min(Math.max(Math.round(volume), 0), 100);
     if (!canControlTrtcRemoteAudioVolume()) {
+      if (normalized === 0) {
+        this.playbackMutedAudio.add(userID);
+      } else {
+        this.playbackMutedAudio.delete(userID);
+      }
+      if (!this.remoteAudioPublishers.has(userID)) {
+        return;
+      }
       void engine.muteRemoteAudio(
         userID,
         normalized === 0
-      ).catch((error: unknown) => {
+      ).then(() => {
+        if (this.engine === engine && this.isInRoom) {
+          this.eventListener?.onRemoteAudioTrackChanged?.(userID);
+        }
+      }).catch((error: unknown) => {
         XmaxLogger.rtc.warning(
           () =>
             `远端音频播放状态切换失败 (Failed to Toggle Remote Audio Playback)\n` +
@@ -791,18 +859,35 @@ export class TrtcRtcManager implements RtcManaging {
       RTC_EVENT.networkQuality,
       onNetworkQuality
     );
-    const onAudioChanged = (event: RtcRemoteVideoEvent) => {
-      if (this.isInRoom && this.engine === engine) {
-        this.eventListener?.onRemoteAudioTrackChanged?.(event.userId);
+    const receivesAudioEvents = () => receivesRoomEvents() &&
+      (this.isInRoom || this.roomOperation?.kind === "join");
+    const onAudioAvailable = ({ userId }: { userId: string }) => {
+      if (!receivesAudioEvents()) {
+        return;
+      }
+      this.remoteAudioPublishers.add(userId);
+      if (this.remoteAudioRequests.has(userId) && !this.playbackMutedAudio.has(userId)) {
+        void this.subscribeRemoteAudio(userId, true).catch(error => {
+          if (receivesAudioEvents() && this.remoteAudioRequests.has(userId)) {
+            this.eventListener?.onError?.(this.mapError(error));
+          }
+        });
+      }
+      this.eventListener?.onRemoteAudioTrackChanged?.(userId);
+    };
+    const onAudioUnavailable = ({ userId }: { userId: string }) => {
+      if (receivesAudioEvents()) {
+        this.remoteAudioPublishers.delete(userId);
+        this.eventListener?.onRemoteAudioTrackChanged?.(userId);
       }
     };
     source.on(
       RTC_EVENT.remoteAudioAvailable,
-      onAudioChanged
+      onAudioAvailable
     );
     source.on(
       RTC_EVENT.remoteAudioUnavailable,
-      onAudioChanged
+      onAudioUnavailable
     );
     this.removeStatsListeners = () => {
       source.off(
@@ -815,11 +900,11 @@ export class TrtcRtcManager implements RtcManaging {
       );
       source.off(
         RTC_EVENT.remoteAudioAvailable,
-        onAudioChanged
+        onAudioAvailable
       );
       source.off(
         RTC_EVENT.remoteAudioUnavailable,
-        onAudioChanged
+        onAudioUnavailable
       );
     };
 

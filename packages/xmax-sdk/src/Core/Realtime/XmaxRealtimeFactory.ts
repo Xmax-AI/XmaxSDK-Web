@@ -294,6 +294,7 @@ export class XmaxRealtimeFactory {
       errorListener: (error) => {
         void errorManager.report(error);
       },
+      onRemoteMediaChanged: () => connectionManager.notifyRemoteMediaChanged(),
       remoteStreamListener: (binding) => {
         bindings.clearRemoteVideoStatistics();
         connectionManager.handleRemoteStreamBinding(binding);
