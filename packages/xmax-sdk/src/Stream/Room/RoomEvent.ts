@@ -102,6 +102,7 @@ export class RoomEvent {
    * @param options.maximumBitrate - The maximum returned bitrate, in kbps.
    * @param options.mirror - Whether the server mirrors the input; defaults to false.
    * @param options.faceRestoration - Whether to restore the original face; defaults to false.
+   * @param options.safetyCheck - Whether to enable safety checks for this task.
    * @param options.extraParams - Validated extensions merged into params.
    * @returns The serialized start message.
    */
@@ -117,6 +118,7 @@ export class RoomEvent {
       maximumBitrate: number;
       mirror?: boolean;
       faceRestoration?: boolean;
+      safetyCheck?: boolean;
       paddingContain?: boolean;
       extraParams?: RealtimeExtraParams;
     }
@@ -129,6 +131,7 @@ export class RoomEvent {
         min_bitrate: options.minimumBitrate,
         max_bitrate: options.maximumBitrate,
         mirror: options.mirror ?? false,
+        health_check: options.safetyCheck ?? true,
       },
       user_id: options.userID,
       uid: options.taskID,

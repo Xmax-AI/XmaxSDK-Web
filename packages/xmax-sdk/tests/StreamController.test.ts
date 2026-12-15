@@ -549,6 +549,24 @@ describe("StreamController", () => {
     await controller.disconnect();
   });
 
+  it.each([true, false])("sends health_check=%s only in start params", async safetyCheck => {
+    const { controller, rtc } = makeStream();
+    await controller.connect(connection, false, noopEnsureActive);
+    const options = { taskID: "safety-task", videoFormat, context, safetyCheck };
+    const confirmation = controller.beginGeneration(options);
+    emitRemoteVideo(rtc, "bot001", true);
+    await confirmation;
+
+    await controller.updateGeneration(options);
+    const [start, update] = rtc.sentMessages.map(raw => JSON.parse(raw));
+    expect(start.event).toBe("start");
+    expect(start.params.health_check).toBe(safetyCheck);
+    expect(start.params).not.toHaveProperty("safetyCheck");
+    expect(update.event).toBe("change_condition");
+    expect(update.params).not.toHaveProperty("health_check");
+    await controller.disconnect();
+  });
+
   it("uses face_replace for face restoration in start and condition updates", async () => {
     const { controller, rtc } = makeStream();
     await controller.connect(connection, false, noopEnsureActive);

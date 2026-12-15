@@ -19,6 +19,7 @@ import { XmaxError, XmaxErrorCode } from "../src/Foundation/Errors/XmaxError";
 import { CameraPosition } from "../src/Foundation/Media/Camera/CameraPosition";
 import type { CameraControlling, CameraPreviewReadyHandler, CameraStreamOptions } from "../src/Media/Camera/CameraControlling";
 import { RealtimeConfiguration } from "../src/Core/Realtime/RealtimeConfiguration";
+import { XmaxEnvironment } from "../src/Core/XmaxEnvironment";
 import { RealtimeCameraFormat, cameraFormatSize } from "../src/Service/Realtime/RealtimeCameraFormat";
 import { RealtimeQualityLevel } from "../src/Stream/Quality/RealtimeQualityLevel";
 import { RealtimeModel, defaultCameraVideoFormat, supportedVideoFormats } from "../src/Service/Realtime/RealtimeModel";
@@ -329,7 +330,7 @@ class RealtimeSessionServicingStub implements RealtimeSessionServicing {
 }
 
 /** 组装 Manager 与各层桩。 */
-function makeManager(model = "test-trtc", adaptiveQualityEnabled = true) {
+function makeManager(model = "test-trtc", adaptiveQualityEnabled = true, environment?: XmaxEnvironment) {
   const camera = new CameraControllingStub();
   const stream = new StreamControllingStub();
   const session = new RealtimeSessionServicingStub();
@@ -345,6 +346,7 @@ function makeManager(model = "test-trtc", adaptiveQualityEnabled = true) {
       isAdaptiveQualityEnabled: adaptiveQualityEnabled,
     }),
     {
+      environment,
       cameraController: camera,
       streamController: stream,
       sessionService: session,
@@ -3541,6 +3543,50 @@ describe("XmaxRealtimeManager startGeneration", () => {
     expect(stream.beginCalls).toHaveLength(0);
     expect(session.createCalls).toBe(0);
     await manager.close();
+  });
+
+  it.each([
+    { environment: XmaxEnvironment.china, safetyCheck: undefined, expected: true },
+    { environment: XmaxEnvironment.china, safetyCheck: null, expected: true },
+    { environment: XmaxEnvironment.china, safetyCheck: false, expected: false },
+    { environment: XmaxEnvironment.global, safetyCheck: undefined, expected: false },
+    { environment: XmaxEnvironment.global, safetyCheck: null, expected: false },
+    { environment: XmaxEnvironment.global, safetyCheck: true, expected: true },
+  ])("resolves safetyCheck=$safetyCheck in $environment for new tasks only", async ({ environment, safetyCheck, expected }) => {
+    const { manager, camera, stream } = makeManager("test-trtc", true, environment);
+    const localStream = makeLocalStream(camera);
+    try {
+      const start = manager.startGeneration({ localStream, context: testContext, safetyCheck });
+      await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(1));
+      expect(stream.beginCalls[0]!.safetyCheck).toBe(expected);
+      stream.confirmationDeferreds[0]!.resolve();
+      await start;
+
+      await manager.startGeneration({ localStream, safetyCheck: !expected });
+      expect(stream.updateCalls[0]).not.toHaveProperty("safetyCheck");
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("uses the environment default again when restarting without a safety check override", async () => {
+    const { manager, camera, stream } = makeManager("test-trtc", true, XmaxEnvironment.global);
+    const localStream = makeLocalStream(camera);
+    try {
+      await startDisplayedGeneration(manager, stream, localStream);
+      const enabled = manager.restartGeneration({ safetyCheck: true });
+      await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(2));
+      stream.confirmationDeferreds[1]!.resolve();
+      await enabled;
+
+      const reset = manager.restartGeneration();
+      await vi.waitFor(() => expect(stream.beginCalls).toHaveLength(3));
+      stream.confirmationDeferreds[2]!.resolve();
+      await reset;
+      expect(stream.beginCalls.map(call => call.safetyCheck)).toEqual([false, true, false]);
+    } finally {
+      await manager.close();
+    }
   });
 
   it("starts with face restoration enabled, applies condition changes, and defaults to disabled on a new connection", async () => {

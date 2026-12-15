@@ -437,6 +437,8 @@ export interface XmaxRealtimeManaging {
    * @param options.context - The generation conditions; omission reuses cached conditions.
    * @param options.faceRestoration - Whether to restore the original face; defaults to false and updates
    * active tasks through change_condition.
+   * @param options.safetyCheck - Whether to enable safety checks for a new task. Omit or pass null
+   * to use the environment default (true for `china`, false for `global`). Ignored for condition updates.
    * @param options.extraParams - Additional start/change_condition parameters. Not cached or included in
    * automatic recovery; SDK fields cannot be overridden.
    * @returns The confirmed remote stream for playback.
@@ -450,6 +452,7 @@ export interface XmaxRealtimeManaging {
       localStream: RealtimeMediaStream;
       context?: RealtimeContext;
       faceRestoration?: boolean;
+      safetyCheck?: boolean | null;
       extraParams?: RealtimeExtraParams;
     }
   ): Promise<RealtimeMediaStream>;
@@ -459,6 +462,8 @@ export interface XmaxRealtimeManaging {
    *
    * @param options.context - The new conditions, defaulting to the current conditions.
    * @param options.faceRestoration - Whether to restore the original face, defaulting to false.
+   * @param options.safetyCheck - Whether to enable safety checks for the replacement task. Omit or pass
+   * null to use the environment default (true for `china`, false for `global`) regardless of the previous task.
    * @param options.extraParams - Additional parameters applied to this start message.
    * @returns The remote stream for the new generation task.
    * @throws Rejects with invalidState when there is no active task, or with the generation error if the
@@ -468,6 +473,7 @@ export interface XmaxRealtimeManaging {
     options?: {
       context?: RealtimeContext;
       faceRestoration?: boolean;
+      safetyCheck?: boolean | null;
       extraParams?: RealtimeExtraParams;
     }
   ): Promise<RealtimeMediaStream>;

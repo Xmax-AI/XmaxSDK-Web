@@ -47,6 +47,7 @@ import { qualityVideoFormat, qualityVideoMaximumSize, supportsQualityEncoding } 
 import { QUALITY_TIERS } from "../../Stream/Quality/QualityTiers";
 import type { QualityHistory } from "../../Stream/Quality/QualityHistory";
 import type { StreamControlling } from "../../Stream/StreamControlling";
+import { XmaxEnvironment } from "../XmaxEnvironment";
 import type { RealtimeConfiguration } from "./RealtimeConfiguration";
 import { XmaxRealtimeFactory, type XmaxRealtimeDependencies } from "./XmaxRealtimeFactory";
 import {
@@ -109,6 +110,11 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
    * The realtime generation configuration.
    */
   readonly configuration: RealtimeConfiguration;
+
+  /**
+   * The client's service environment for generation defaults.
+   */
+  private readonly environment: XmaxEnvironment;
 
   /**
    * The media-sizing and platform-capability service.
@@ -276,6 +282,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
     dependencies?: XmaxRealtimeDependencies
   ) {
     this.configuration = configuration;
+    this.environment = dependencies?.environment ?? XmaxEnvironment.china;
 
     const components = XmaxRealtimeFactory.make(
       configuration,
@@ -1414,6 +1421,8 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
    * @param options.context - The generation conditions; omission reuses cached conditions.
    * @param options.faceRestoration - Whether to restore the original face; defaults to false and updates
    * active tasks through change_condition.
+   * @param options.safetyCheck - Whether to enable safety checks for a new task. Omit or pass null
+   * to use the environment default (true for `china`, false for `global`). Ignored for condition updates.
    * @param options.extraParams - Additional start/change_condition parameters. Not cached or included in
    * automatic recovery; SDK fields cannot be overridden.
    * @returns The confirmed remote stream for playback.
@@ -1427,10 +1436,12 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       localStream: RealtimeMediaStream;
       context?: RealtimeContext;
       faceRestoration?: boolean;
+      safetyCheck?: boolean | null;
       extraParams?: RealtimeExtraParams;
     }
   ): Promise<RealtimeMediaStream> {
     const startedAt = performance.now();
+    const { faceRestoration, safetyCheck } = options;
     const extraParams = snapshotExtraParams(options.extraParams);
     return this.lifecycleManager.run(
       RealtimeOperationKind.generation,
@@ -1455,7 +1466,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
               ...this.resolveGenerationFormat(videoFormat),
               context: options.context,
               targetSize: this.downlinkQualityState?.size,
-              faceRestoration: options.faceRestoration ?? false,
+              faceRestoration: faceRestoration ?? false,
               extraParams,
             }
           );
@@ -1476,9 +1487,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           token,
           videoFormat,
           context,
-          false,
-          options.faceRestoration ?? false,
-          extraParams
+          { restart: false, faceRestoration, safetyCheck, extraParams }
         );
       },
       startedAt
@@ -1487,15 +1496,23 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
 
   /**
    * Replaces the active generation task using the current local media and RTC session.
+   *
+   * @param options.context - The new conditions, defaulting to the current conditions.
+   * @param options.faceRestoration - Whether to restore the original face, defaulting to false.
+   * @param options.safetyCheck - Whether to enable safety checks for the replacement task. Omit or pass
+   * null to use the environment default (true for `china`, false for `global`) regardless of the previous task.
+   * @param options.extraParams - Additional parameters applied to this start message.
    */
   async restartGeneration(
     options: {
       context?: RealtimeContext;
       faceRestoration?: boolean;
+      safetyCheck?: boolean | null;
       extraParams?: RealtimeExtraParams;
     } = {}
   ): Promise<RealtimeMediaStream> {
     const startedAt = performance.now();
+    const { faceRestoration, safetyCheck } = options;
     const extraParams = snapshotExtraParams(options.extraParams);
     return this.lifecycleManager.run(
       RealtimeOperationKind.generationRestart,
@@ -1513,9 +1530,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           token,
           this.requireGenerationVideoFormat(this.currentLocalTrack),
           this.generationManager.validateContext(options.context),
-          true,
-          options.faceRestoration ?? false,
-          extraParams
+          { restart: true, faceRestoration, safetyCheck, extraParams }
         );
       },
       startedAt
@@ -1876,18 +1891,22 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
    * @param videoFormat - The fixed baseline for canvas, returned dimensions, and interaction
    * coordinates.
    * @param context - The resolved generation conditions.
-   * @param restart - Whether to replace the task with a new start message.
-   * @param faceRestoration - Whether to restore the original face.
-   * @param extraParams - Additional uncached start parameters.
+   * @param options.restart - Whether to replace the task with a new start message.
+   * @param options.faceRestoration - Whether to restore the original face.
+   * @param options.safetyCheck - The safety check override for this task.
+   * @param options.extraParams - Additional uncached start parameters.
    * @returns The stream carrying generation results.
    */
   private async performStartGeneration(
     token: RealtimeOperationToken,
     videoFormat: NonNullable<RealtimeVideoTrack["videoFormat"]>,
     context: RealtimeContext,
-    restart: boolean,
-    faceRestoration: boolean,
-    extraParams?: RealtimeExtraParams
+    options: {
+      restart: boolean;
+      faceRestoration?: boolean;
+      safetyCheck?: boolean | null;
+      extraParams?: RealtimeExtraParams;
+    }
   ): Promise<RealtimeMediaStream> {
     token.setFailureScope(RealtimeTerminationScope.connection);
     const sessionID = this.connectionManager.currentSessionID;
@@ -1947,9 +1966,10 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
         mediaReadyAt = performance.now();
       },
       context,
-      restart,
+      restart: options.restart,
       targetSize,
-      faceRestoration,
+      faceRestoration: options.faceRestoration ?? false,
+      safetyCheck: options.safetyCheck ?? (this.environment === XmaxEnvironment.china),
       onStartSent: async () => {
         token.ensureCurrent();
         signalSent = true;
@@ -1962,12 +1982,12 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           token.ensureCurrent();
         }
       },
-      extraParams,
+      extraParams: options.extraParams,
     });
 
     token.ensureCurrent();
 
-    const staticVideo = extraParams?.static_generate === true;
+    const staticVideo = options.extraParams?.static_generate === true;
     while (!this.connectionManager.isRemoteMediaReady(
       staticVideo,
       requiresRemoteAudio

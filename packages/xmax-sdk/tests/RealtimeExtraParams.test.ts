@@ -12,7 +12,7 @@ describe("generation extraParams", () => {
     expect(snapshotExtraParams({})).toEqual({});
   });
 
-  it.each(["model", "face_replace", "size", "target_size", "prompt", "ref_image_path", "mirror", "min_bitrate", "max_bitrate"])("rejects reserved parameter %s", key => {
+  it.each(["model", "face_replace", "health_check", "size", "target_size", "prompt", "ref_image_path", "mirror", "min_bitrate", "max_bitrate"])("rejects reserved parameter %s", key => {
     expect(() => snapshotExtraParams({ [key]: null })).toThrow("conflicts with SDK parameter");
   });
 

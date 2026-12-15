@@ -506,6 +506,7 @@ export class StreamController implements StreamControlling {
    * @param options.targetSize - The returned video dimensions, omitted when unset.
    * @param options.mirror - Whether the server mirrors the input; defaults to false.
    * @param options.faceRestoration - Whether to restore the original face; defaults to false.
+   * @param options.safetyCheck - Whether to enable safety checks for this task.
    * @param options.onStartSent - Runs after start is sent, before generation confirmation.
    * @param options.onRemoteSubscribed - Reports the result stream binding.
    * @param options.extraParams - Parameters merged into this start message without being retained.
@@ -569,6 +570,7 @@ export class StreamController implements StreamControlling {
         targetSize: options.targetSize,
         mirror: options.mirror ?? false,
         faceRestoration: options.faceRestoration ?? false,
+        safetyCheck: options.safetyCheck,
         paddingContain: options.paddingContain,
         extraParams: options.extraParams,
         onSent: async () => {

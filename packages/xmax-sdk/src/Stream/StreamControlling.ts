@@ -84,6 +84,11 @@ export interface StreamGenerationOptions {
   faceRestoration?: boolean;
 
   /**
+   * Whether to enable safety checks on start. Ignored for condition updates.
+   */
+  safetyCheck?: boolean;
+
+  /**
    * Whether the server fits media inside the generation canvas using contain mode.
    */
   paddingContain?: boolean;
@@ -203,6 +208,7 @@ export interface StreamControlling {
    * @param options.targetSize - The returned video dimensions, omitted when unset.
    * @param options.mirror - Whether the server mirrors the input; defaults to false.
    * @param options.faceRestoration - Whether to restore the original face; defaults to false.
+   * @param options.safetyCheck - Whether to enable safety checks for this task.
    * @param options.onStartSent - Runs after start is sent, before generation confirmation.
    * @param options.onRemoteSubscribed - Reports the result stream binding.
    * @param options.extraParams - Parameters merged into this start message without being retained.

@@ -27,7 +27,7 @@ export type RealtimeExtraParams = Record<string, JsonValue>;
  * Generation fields reserved for XmaxSDK.
  */
 const RESERVED_PARAMS = new Set([
-  "model", "face_replace", "size", "target_size", "prompt", "ref_image_path",
+  "model", "face_replace", "health_check", "size", "target_size", "prompt", "ref_image_path",
   "mirror", "min_bitrate", "max_bitrate", "padding",
 ]);
 

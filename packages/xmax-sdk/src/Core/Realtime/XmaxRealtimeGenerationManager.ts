@@ -130,6 +130,7 @@ export class XmaxRealtimeGenerationManager {
    * @param options.targetSize - The returned dimensions, omitted when unset.
    * @param options.mirror - Whether start requests horizontal input mirroring; defaults to false.
    * @param options.faceRestoration - Whether to restore the original face; defaults to false.
+   * @param options.safetyCheck - Whether to enable safety checks for this task.
    * @param options.onStartSent - The optional asynchronous callback after start is sent.
    * @param options.extraParams - Additional uncached start parameters.
    */
@@ -151,6 +152,7 @@ export class XmaxRealtimeGenerationManager {
       targetSize?: RoomEventTargetSize;
       mirror?: boolean;
       faceRestoration?: boolean;
+      safetyCheck?: boolean;
       onStartSent?: () => Promise<void>;
       extraParams?: RealtimeExtraParams;
     }
@@ -175,6 +177,7 @@ export class XmaxRealtimeGenerationManager {
         ...(options.targetSize && { targetSize: options.targetSize }),
         mirror: options.mirror ?? false,
         faceRestoration: options.faceRestoration ?? false,
+        safetyCheck: options.safetyCheck,
         ...(options.onStartSent && { onStartSent: options.onStartSent }),
         onRemoteSubscribed: options.onRemoteSubscribed,
         extraParams: options.extraParams,

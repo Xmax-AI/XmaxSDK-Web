@@ -263,6 +263,7 @@ export class RoomController implements RoomControlling {
    * @param options.targetSize - The returned video dimensions, omitted when unset.
    * @param options.mirror - Whether the server mirrors the input; defaults to false.
    * @param options.faceRestoration - Whether to restore the original face; defaults to false.
+   * @param options.safetyCheck - Whether to enable safety checks for this task.
    * @param options.extraParams - Parameters merged into this start message without being retained.
    * @param options.onSent - Runs once after the first successful send, without waiting for the ACK.
    * @throws Rejects if the room is not ready or sending fails.
@@ -275,6 +276,7 @@ export class RoomController implements RoomControlling {
       targetSize?: RoomEventTargetSize;
       mirror?: boolean;
       faceRestoration?: boolean;
+      safetyCheck?: boolean;
       paddingContain?: boolean;
       extraParams?: RealtimeExtraParams;
       onSent?: () => Promise<void>;
@@ -293,6 +295,7 @@ export class RoomController implements RoomControlling {
         targetSize: options.targetSize,
         mirror: options.mirror ?? false,
         faceRestoration: options.faceRestoration ?? false,
+        safetyCheck: options.safetyCheck,
         paddingContain: options.paddingContain,
         extraParams: options.extraParams,
         ...this.downlinkBitrates(options.targetSize ?? options.videoFormat),

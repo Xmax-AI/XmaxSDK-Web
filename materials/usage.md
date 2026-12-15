@@ -403,6 +403,13 @@ local audio.
 For a loading indicator tied to visible video, observe first-frame presentation
 in your player.
 
+Set `safetyCheck` on `startGeneration()` or `restartGeneration()` to enable or
+disable safety checks for a new task. Omitting it or passing `null` uses the
+client environment default (`true` for `XmaxEnvironment.china`, `false` for
+`XmaxEnvironment.global`). To change this setting during generation, call
+`restartGeneration()`. Condition updates leave the current setting unchanged.
+The SDK reserves `health_check` in `extraParams`.
+
 At generation start, the SDK sends `params.mirror: true` for the front camera
 and `false` for the rear camera and local files. The backend
 mirrors the input; generated results are not automatically mirrored in the

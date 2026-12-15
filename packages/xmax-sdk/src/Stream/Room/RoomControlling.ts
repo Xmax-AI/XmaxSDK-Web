@@ -48,6 +48,7 @@ export interface RoomControlling {
    * @param options.targetSize - The returned video dimensions, omitted when unset.
    * @param options.mirror - Whether the server mirrors the input; defaults to false.
    * @param options.faceRestoration - Whether to restore the original face; defaults to false.
+   * @param options.safetyCheck - Whether to enable safety checks for this task.
    * @param options.extraParams - Parameters merged into this start message without being retained.
    * @param options.onSent - Runs once after the first successful send, without waiting for the ACK.
    * @throws Rejects if the room is not ready or sending fails.
@@ -60,6 +61,7 @@ export interface RoomControlling {
       targetSize?: RoomEventTargetSize;
       mirror?: boolean;
       faceRestoration?: boolean;
+      safetyCheck?: boolean;
       paddingContain?: boolean;
       extraParams?: RealtimeExtraParams;
       onSent?: () => Promise<void>;
