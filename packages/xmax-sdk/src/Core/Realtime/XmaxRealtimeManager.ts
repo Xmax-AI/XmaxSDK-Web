@@ -13,7 +13,7 @@ import { XmaxLogger } from "../../Foundation/Logging/XmaxLogger";
 import { alignedVideoSize } from "../../Foundation/Media/Video/VideoSize";
 import { RtcProvider } from "../../Foundation/RTC/RtcProvider";
 import { snapshotExtraParams, type RealtimeExtraParams } from "../../Service/Realtime/RealtimeExtraParams";
-import type { RealtimeNetworkQuality, RealtimeNetworkQualityListener } from "../../Service/Realtime/RealtimeNetworkQuality";
+import { RealtimeNetworkQualityLevel, type RealtimeNetworkQuality, type RealtimeNetworkQualityListener } from "../../Service/Realtime/RealtimeNetworkQuality";
 import type {
   DownlinkVideoStatistics,
   DownlinkVideoStatisticsListener,
@@ -44,6 +44,7 @@ import type { RealtimeMediaSizeListener } from "../../Service/Realtime/RealtimeM
 import type { RealtimeVideoFormat } from "../../Service/Realtime/RealtimeVideoFormat";
 import type { QualityController } from "../../Stream/Quality/QualityController";
 import { qualityVideoFormat, qualityVideoMaximumSize, supportsQualityEncoding } from "../../Stream/Quality/QualityVideoFormat";
+import { EncodingBitratePolicy } from "../../Stream/Encoding/EncodingBitratePolicy";
 import { QUALITY_TIERS } from "../../Stream/Quality/QualityTiers";
 import type { QualityHistory } from "../../Stream/Quality/QualityHistory";
 import type { StreamControlling } from "../../Stream/StreamControlling";
@@ -346,12 +347,14 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           if (this.acceptsVideoStatistics) {
             this.localVideoStatistics = statistics ? Object.freeze({ ...statistics }) : undefined;
             this.notifyLocalVideoStatistics();
+            // 自适应只看真实发送统计，不看平台评级；上/下行任一到达都可触发一次评估。
+            this.handleAdaptiveQuality();
           }
         },
         network: (statistics) => {
           if (this.acceptsVideoStatistics) {
             this.networkStatistics = statistics ? Object.freeze({ ...statistics }) : undefined;
-            this.handleAdaptiveQuality(statistics);
+            // 平台评级仅保留给界面/日志，不再参与升降档。
             this.notifyNetworkStatistics();
           }
         },
@@ -359,6 +362,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
           if (this.acceptsVideoStatistics) {
             this.remoteVideoStatistics = statistics ? Object.freeze({ ...statistics }) : undefined;
             this.notifyRemoteVideoStatistics();
+            this.handleAdaptiveQuality();
           }
         },
       }
@@ -1238,12 +1242,91 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
   }
 
   /**
+   * Classifies one direction from actual transport statistics instead of the provider's rating.
+   *
+   * Thresholds are deliberately conservative and aligned with the original 3-poor / 5-good hysteresis:
+   * loss >= 10% or fps < 50% is bad; loss >= 3% or fps < 75% is poor; only loss < 1%, fps >= 90%,
+   * bitrate >= 50% of the level's target and e2e < 200 ms is excellent. A low bitrate without loss
+   * (static content or a local encoder limit) is not treated as a network fault by itself.
+   */
+  private classifyRealtimeQuality(
+    fps: number | undefined,
+    targetFps: number,
+    bitrateKbps: number,
+    targetBitrateKbps: number,
+    lossPercent: number,
+    endToEndDelayMs: number | undefined
+  ): RealtimeNetworkQualityLevel {
+    const fpsRatio = targetFps > 0 && fps !== undefined && Number.isFinite(fps) ? fps / targetFps : 1;
+    const bitrateRatio = targetBitrateKbps > 0 && bitrateKbps > 0 ? bitrateKbps / targetBitrateKbps : 1;
+    const loss = Number.isFinite(lossPercent) ? lossPercent : 0;
+    const e2e = endToEndDelayMs !== undefined && Number.isFinite(endToEndDelayMs) ? endToEndDelayMs : undefined;
+
+    if (loss >= 10 || fpsRatio < 0.5 || (bitrateRatio < 0.35 && loss >= 1) || (e2e !== undefined && e2e >= 800)) {
+      return RealtimeNetworkQualityLevel.bad;
+    }
+    if (loss >= 3 || fpsRatio < 0.75 || (bitrateRatio < 0.6 && loss >= 1) || (e2e !== undefined && e2e >= 400)) {
+      return RealtimeNetworkQualityLevel.poor;
+    }
+    if (loss < 1 && fpsRatio >= 0.9 && (bitrateRatio >= 0.5 || bitrateKbps === 0) &&
+      (e2e === undefined || e2e < 200)) {
+      return RealtimeNetworkQualityLevel.excellent;
+    }
+    if (loss < 2 && fpsRatio >= 0.8) {
+      return RealtimeNetworkQualityLevel.good;
+    }
+    return RealtimeNetworkQualityLevel.unknown;
+  }
+
+  /**
+   * Derives uplink health from actual send frame rate, bitrate and loss; no platform rating.
+   */
+  private actualUplinkQuality(): RealtimeNetworkQualityLevel {
+    const statistics = this.localVideoStatistics;
+    const track = this.currentLocalTrack;
+    const state = track && this.qualityStates.get(track);
+    const baseline = state?.baseline ?? track?.videoFormat;
+    if (!statistics || !baseline) {
+      return RealtimeNetworkQualityLevel.unknown;
+    }
+    const level = this.qualityController?.snapshot.level ?? state?.level ?? 1;
+    const target = qualityVideoFormat(baseline, level);
+    const maximum = target.maximumBitrate ??
+      EncodingBitratePolicy.resolve(target.width, target.height, target.fps).maximum;
+    return this.classifyRealtimeQuality(
+      statistics.sendFrameRate ?? statistics.encodeFrameRate ?? statistics.captureFrameRate,
+      target.fps,
+      statistics.bitrateKbps ?? 0,
+      maximum,
+      statistics.packetLossPercent ?? 0,
+      undefined
+    );
+  }
+
+  /**
+   * Derives downlink health from actual render/decode frame rate, loss and e2e; no platform rating.
+   */
+  private actualDownlinkQuality(): RealtimeNetworkQualityLevel {
+    const statistics = this.remoteVideoStatistics;
+    if (!statistics) {
+      return RealtimeNetworkQualityLevel.unknown;
+    }
+    const targetFps = this.downlinkQualityController?.snapshot.frameRate ?? 30;
+    return this.classifyRealtimeQuality(
+      statistics.renderFrameRate ?? statistics.decodeFrameRate,
+      targetFps,
+      statistics.bitrateKbps ?? 0,
+      0,
+      statistics.packetLossPercent ?? 0,
+      statistics.endToEndDelayMs
+    );
+  }
+
+  /**
    * Evaluates both directions independently and applies one sample serially to avoid competing
    * configuration leases.
    */
-  private handleAdaptiveQuality(
-    statistics?: RealtimeNetworkQuality
-  ): void {
+  private handleAdaptiveQuality(): void {
     const revision = ++this.adaptiveQualityRevision;
     const controller = this.qualityController;
     const downlink = this.downlinkQualityController;
@@ -1256,7 +1339,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       downlink.stop();
       return;
     }
-    if (!statistics || this.lifecycleManager.isBusy || this.adaptiveQualityPending) {
+    if (this.lifecycleManager.isBusy || this.adaptiveQualityPending) {
       controller.resetSamples();
       downlink.resetSamples();
       return;
@@ -1283,11 +1366,13 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
       downlink.start(state.level);
     }
     const sampleAt = performance.now();
+    const uplinkQuality = this.actualUplinkQuality();
+    const downlinkQuality = this.actualDownlinkQuality();
     this.adaptiveQualityPending = true;
     void (async () => {
       // The coordinator reports failures; one direction's failure must not prevent the other direction's evaluation.
       await controller.observe(
-        statistics.uplink,
+        uplinkQuality,
         sampleAt
       ).catch(() => { });
       if (
@@ -1299,7 +1384,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
         return;
       }
       await downlink.observe(
-        statistics.downlink,
+        downlinkQuality,
         sampleAt
       ).catch(() => { });
     })().finally(() => {

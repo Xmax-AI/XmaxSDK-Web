@@ -10,9 +10,9 @@
 
 /**
  * The initial adaptive level for new supported RTC tracks or tasks, without changing the L1 recovery
- * ceiling.
+ * ceiling. Starts at L1 so a fresh session is not capped at L2's 24 fps.
  */
-export const INITIAL_QUALITY_LEVEL = 2;
+export const INITIAL_QUALITY_LEVEL = 1;
 
 /**
  * The adaptive minimum short side; smaller original inputs are not upscaled.

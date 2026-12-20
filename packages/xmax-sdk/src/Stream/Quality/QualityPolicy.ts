@@ -37,7 +37,7 @@ export interface QualityPolicy {
 
   /**
    * The upgrade lockout after successful failed-probe rollback; downgrades remain allowed. Defaults to
-   * 60000 ms.
+   * 60000 ms (one minute) so a failed probe retries after one minute.
    */
   upgradeCooldownMs: number;
 
