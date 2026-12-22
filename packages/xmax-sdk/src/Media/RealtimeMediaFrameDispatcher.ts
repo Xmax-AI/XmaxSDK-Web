@@ -86,14 +86,16 @@ export class RealtimeMediaFrameDispatcher {
   }
 
   /**
-   * Queues a video frame with its presentation timing.
+   * Queues a video frame with its presentation timing and any marking available at capture.
    */
   dispatchVideo(
     streamID: string,
-    packet: VideoTrackFramePacket
+    packet: VideoTrackFramePacket,
+    contentMarking?: string
   ): void {
     const frame = Object.freeze({
       frame: packet.frame,
+      ...(contentMarking !== undefined && { contentMarking }),
       presentationTimeStamp: packet.frame.timestamp,
       duration: packet.frame.duration ?? undefined
     });

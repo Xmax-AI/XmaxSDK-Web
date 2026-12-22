@@ -21,11 +21,13 @@ export class AgoraRtcStatistics {
 
   /**
    * Collects published-video and subscribed-result statistics independently of performance logging.
+   *
+   * @returns The cumulative number of video bytes sent when a local video track is published.
    */
   static collect(
     client: IAgoraRTCClient,
     listener?: RtcEventListener
-  ): void {
+  ): number | undefined {
     const rtc = client.getRTCStats();
     const local = client.getLocalVideoStats();
     const valid = AgoraRtcStatistics.valid;
@@ -79,6 +81,7 @@ export class AgoraRtcStatistics {
     for (const video of remote) {
       RtcStatsLogger.logDownlinkVideoStatistics(video);
     }
+    return localVideo ? valid(local.sendBytes) : undefined;
   }
 
   /**

@@ -556,7 +556,7 @@ export class StreamController implements StreamControlling {
       onRemoteSubscribed: options.onRemoteSubscribed,
     };
 
-    this.state.generationTaskID = taskID;
+    this.setGenerationTask(taskID);
     this.state.generationWaiter = waiter;
     // Observe early confirmation rejection because sending may fail before the caller awaits it.
     void confirmation.catch(() => { });
@@ -597,7 +597,7 @@ export class StreamController implements StreamControlling {
           mapped
         );
         if (this.state.generationTaskID === taskID) {
-          this.state.generationTaskID = undefined;
+          this.setGenerationTask(undefined);
           void this.roomController.stopGeneration(taskID).catch(() => { });
         }
         throw mapped;
@@ -609,7 +609,7 @@ export class StreamController implements StreamControlling {
         taskID,
         mapped
       );
-      this.state.generationTaskID = undefined;
+      this.setGenerationTask(undefined);
       try {
         void this.roomController.stopGeneration(taskID).catch(() => { });
       } catch {
@@ -617,6 +617,16 @@ export class StreamController implements StreamControlling {
       }
       throw mapped;
     }
+  }
+
+  /**
+   * Keeps content marking scoped to the active task even when RTC tracks are reused.
+   */
+  private setGenerationTask(
+    taskID: string | undefined
+  ): void {
+    this.state.generationTaskID = taskID;
+    this.rtcManager.setContentMarkingTask?.(taskID);
   }
 
   /**
@@ -1178,7 +1188,7 @@ export class StreamController implements StreamControlling {
       ...this.state.subscribedRemoteAudioUserIDs,
       ...this.state.remoteAudioSubscriptions.keys(),
     ]);
-    this.state.generationTaskID = undefined;
+    this.setGenerationTask(undefined);
     this.state.generationWaiter = undefined;
     this.state.activeRemoteStream = undefined;
     this.state.subscribedRemoteAudioUserIDs.clear();

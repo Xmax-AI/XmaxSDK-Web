@@ -68,6 +68,18 @@ export class RemoteMediaFrameController {
   private reportedError = false;
 
   /**
+   * Creates an observer that samples remote metadata before queuing each video frame.
+   *
+   * @param readContentMarking - Reads the latest marking for the bound publisher and task.
+   */
+  constructor(
+    private readonly readContentMarking?: (
+      userID: string,
+      taskID: string
+    ) => string | undefined
+  ) { }
+
+  /**
    * Replaces or cancels observation; preparation failure rejects only this setup without terminating
    * generation.
    */
@@ -172,7 +184,11 @@ export class RemoteMediaFrameController {
             }
             this.dispatcher.dispatchVideo(
               streamID,
-              packet
+              packet,
+              this.readContentMarking?.(
+                source.userID,
+                source.bindingID
+              )
             );
           },
           error => this.report(error)

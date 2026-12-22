@@ -62,11 +62,29 @@ describe("RemoteMediaFrameController", () => {
     expect(listener.mock.calls[0]![0].streamID).toBe(listener.mock.calls[1]![0].streamID);
     expect(listener.mock.calls.map(call => call[0].presentationTimeStamp)).toEqual([5_000_000, 4_980_000]);
     expect(listener.mock.calls[0]![0].content.frame.frame).toBe(video);
+    expect(listener.mock.calls[0]![0].content.frame).not.toHaveProperty("contentMarking");
     expect(listener.mock.calls[1]![0].duration).toBe(20_000);
     expect(video.close).not.toHaveBeenCalled();
     expect(state.video[0].start).toHaveBeenCalledOnce();
     await controller.setListener(undefined);
     expect(state.audio[0].close).toHaveBeenCalledOnce();
+  });
+
+  it("snapshots the publisher's latest SEI on video capture before queued delivery", async () => {
+    const marking = "task-123?os=web&ai_generated=true&provider=xmax&extra=原文";
+    const read = vi.fn<() => string | undefined>().mockReturnValueOnce(undefined).mockReturnValue(marking);
+    const controller = new RemoteMediaFrameController(read);
+    const listener = vi.fn(), source = tracks("task-123?os=web");
+    await controller.setListener(listener);
+    controller.setSource(source);
+    const capture = state.video[0].start.mock.calls[0][1];
+    capture({ frame: frame(), discontinuous: true });
+    capture({ frame: frame(5_033_333), discontinuous: false });
+    read.mockReturnValue("later");
+    await vi.runAllTimersAsync();
+    expect(read).toHaveBeenCalledWith(source.userID, source.bindingID);
+    expect(listener.mock.calls.map(([packet]) => packet.content.frame.contentMarking)).toEqual([undefined, marking]);
+    await controller.setListener(undefined);
   });
 
   it("rejects stale video across replacement tasks and clears queued media on removal", async () => {

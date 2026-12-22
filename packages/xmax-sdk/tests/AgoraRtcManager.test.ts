@@ -45,7 +45,7 @@ function setup(environment = XmaxEnvironment.china) {
     sendStreamMessage: vi.fn(async (_message: string, _retry: boolean) => {}),
     remoteUsers: [user], localTracks: [{ trackMediaType: "video" }],
     getRTCStats: vi.fn(() => ({ RTT: 12, SendBytes: 100, RecvBytes: 200, OutgoingAvailableBandwidth: undefined as number | undefined })),
-    getLocalVideoStats: vi.fn(() => ({ sendResolutionWidth: 1920, sendResolutionHeight: 1024, captureFrameRate: 29, sendFrameRate: 30, sendBitrate: 6000000, currentPacketLossRate: 0.02 })),
+    getLocalVideoStats: vi.fn(() => ({ sendBytes: 5000, sendResolutionWidth: 1920, sendResolutionHeight: 1024, captureFrameRate: 29, sendFrameRate: 30, sendBitrate: 6000000, currentPacketLossRate: 0.02 })),
     getRemoteVideoStats: vi.fn(() => ({ bot: { receiveResolutionWidth: 1920, receiveResolutionHeight: 1024, receiveFrameRate: 25, decodeFrameRate: 24, renderFrameRate: 23, receiveBitrate: 5000000, currentPacketLossRate: 0.03, end2EndDelay: 90, receiveDelay: 120, transportDelay: 80 } })),
     getLocalAudioStats: vi.fn(() => ({})), getRemoteAudioStats: vi.fn(() => ({})),
   };
@@ -74,6 +74,144 @@ afterEach(async () => {
 });
 
 describe("AgoraRtcManager", () => {
+  it("marks the active task on the published video without changing start signaling or queuing on stalled video", async () => {
+    vi.useFakeTimers();
+    const s = setup();
+    const setParameter = vi.fn();
+    Object.assign(s.sdk, { setParameter });
+    await s.manager.initialize();
+    expect(setParameter).toHaveBeenCalledWith("ENABLE_VIDEO_SEI", true);
+    expect(setParameter.mock.invocationCallOrder[0]).toBeLessThan(s.sdk.createClient.mock.invocationCallOrder[0]!);
+    const { video } = await attachCamera(s);
+    const sendSeiData = vi.fn<(data: Uint8Array) => void>();
+    Object.assign(video, { sendSeiData });
+    const stream = new StreamController({ rtcManager: s.manager, remoteStreamListener: vi.fn() });
+    await stream.connect({ ...credentials, botID: "bot" }, false, () => {});
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sendSeiData).not.toHaveBeenCalled();
+
+    const options = { taskID: "task-a?os=web", videoFormat: new RealtimeVideoFormat({ width: 1280, height: 720, fps: 30 }),
+      context: new RealtimeContext({ prompt: "test" }) };
+    await stream.beginGeneration(options);
+    const sent = () => sendSeiData.mock.calls.map(([data]) => new TextDecoder().decode(data));
+    const marking = "task-a?os=web&ai_generated=true&provider=xmax";
+    expect(sent()).toEqual([marking]);
+    const start = s.client.sendStreamMessage.mock.calls.map(([message]) => JSON.parse(message)).find(m => m.event === "start");
+    expect(start.uid).toBe(options.taskID);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(sent()).toEqual([marking, marking]);
+    await stream.updateGeneration(options);
+    expect(sendSeiData).toHaveBeenCalledTimes(2);
+    await stream.beginGeneration({ ...options, taskID: "task-b?os=web", restart: true });
+    expect(sent().at(-1)).toBe("task-b?os=web&ai_generated=true&provider=xmax");
+    await stream.stopGeneration("task-b?os=web");
+    s.client.getLocalVideoStats.mockReturnValue({ ...s.client.getLocalVideoStats(), sendBytes: 9000 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sendSeiData).toHaveBeenCalledTimes(3);
+    await stream.disconnect();
+  });
+
+  it("preserves remote SEI text per publisher and rejects stale task and track events", async () => {
+    const s = setup();
+    const on = vi.fn(), off = vi.fn();
+    Object.assign(s.camera, { on, off });
+    await s.manager.initialize();
+    await s.manager.joinRoom(credentials);
+    const first = "task-123?os=web", second = "task-1234?os=web";
+    s.manager.setContentMarkingTask(first);
+    await s.manager.subscribeRemoteVideo("bot", true);
+    const receive = on.mock.calls[0]![1];
+    expect(on).toHaveBeenCalledWith("sei-received", receive);
+    const read = (taskID: string) => s.manager.getRemoteContentMarking("bot", taskID);
+    expect(read(first)).toBeUndefined();
+    const original = "task-123?provider=xmax&extra=中文%2F&os=web&ai_generated=true ";
+    const data = new TextEncoder().encode(original);
+    receive(data, 12345);
+    receive(new Uint8Array([0xff]));
+    expect(read(first)).toBe(original);
+    expect(s.manager.getRemoteContentMarking("other", first)).toBeUndefined();
+
+    s.manager.setContentMarkingTask(second);
+    receive(data);
+    expect(read(first)).toBeUndefined();
+    expect(read(second)).toBeUndefined();
+    const next = new TextEncoder().encode("task-1234?custom=1");
+    receive(next);
+    expect(read(second)).toBe("task-1234?custom=1");
+    s.emit("user-unpublished", s.user, "video");
+    expect(off).toHaveBeenCalledWith("sei-received", receive);
+    await s.manager.subscribeRemoteVideo("bot", true);
+    receive(next);
+    expect(read(second)).toBeUndefined();
+    const replacement = on.mock.calls[1]![1];
+    replacement(new TextEncoder().encode('{"custom":"raw SEI"}'));
+    expect(read(second)).toBe('{"custom":"raw SEI"}');
+    await s.manager.leaveRoom();
+    expect(off).toHaveBeenCalledWith("sei-received", replacement);
+    expect(read(second)).toBeUndefined();
+  });
+
+  it("ignores a subscription that finishes after its publisher left", async () => {
+    const s = setup();
+    const pending = deferred<typeof s.camera>();
+    const on = vi.fn();
+    Object.assign(s.camera, { on });
+    await s.manager.initialize();
+    await s.manager.joinRoom(credentials);
+    s.client.subscribe.mockReturnValueOnce(pending.promise);
+    const subscribe = s.manager.subscribeRemoteVideo("bot", true);
+    await vi.waitFor(() => expect(s.client.subscribe).toHaveBeenCalledOnce());
+    s.emit("user-left", s.user);
+    pending.resolve(s.camera);
+    await subscribe;
+    expect(on).not.toHaveBeenCalled();
+  });
+
+  it("keeps video usable if the Agora runtime rejects SEI", async () => {
+    const s = setup();
+    const unsupported = vi.fn(() => { throw new Error("unsupported"); });
+    Object.assign(s.sdk, { setParameter: unsupported });
+    await s.manager.initialize();
+    const { video } = await attachCamera(s);
+    Object.assign(video, { sendSeiData: unsupported });
+    Object.assign(s.camera, { on: unsupported, off: unsupported });
+    await s.manager.joinRoom(credentials);
+    await s.manager.publishLocalVideo();
+    s.manager.setContentMarkingTask("task-1?os=web");
+    await expect(s.manager.subscribeRemoteVideo("bot", true)).resolves.toBe(s.native);
+    expect(s.listener.onError).not.toHaveBeenCalled();
+  });
+
+  it("resends the active marking after rejoin and waits for fresh remote SEI", async () => {
+    const s = setup();
+    await s.manager.initialize();
+    const { video } = await attachCamera(s);
+    const sendSeiData = vi.fn(), on = vi.fn(), off = vi.fn();
+    Object.assign(video, { sendSeiData });
+    Object.assign(s.camera, { on, off });
+    await s.manager.joinRoom(credentials);
+    await s.manager.publishLocalVideo();
+    const task = "task-r?os=web";
+    s.manager.setContentMarkingTask(task);
+    await s.manager.subscribeRemoteVideo("bot", true);
+    const previous = on.mock.calls[0]![1];
+    previous(new TextEncoder().encode("task-r?old=1"));
+    expect(s.manager.getRemoteContentMarking("bot", task)).toBe("task-r?old=1");
+    s.emit("token-privilege-did-expire");
+    await s.manager.updateCredentials({ ...credentials, roomToken: "new" });
+    expect(sendSeiData).toHaveBeenCalledTimes(2);
+    expect(sendSeiData.mock.calls[1]).toEqual(sendSeiData.mock.calls[0]);
+    expect(off).toHaveBeenCalledWith("sei-received", previous);
+    await s.manager.subscribeRemoteVideo("bot", true);
+    previous(new TextEncoder().encode("task-r?old=2"));
+    expect(s.manager.getRemoteContentMarking("bot", task)).toBeUndefined();
+    on.mock.calls[1]![1](new TextEncoder().encode("task-r?new=1"));
+    expect(s.manager.getRemoteContentMarking("bot", task)).toBe("task-r?new=1");
+    await s.manager.subscribeRemoteVideo("bot", false);
+    expect(s.manager.getRemoteContentMarking("bot", task)).toBeUndefined();
+    expect(off).toHaveBeenCalledTimes(2);
+  });
+
   it("submits scheduled command retries without waiting for preceding gateway promises", async () => {
     vi.useFakeTimers();
     const s = setup();

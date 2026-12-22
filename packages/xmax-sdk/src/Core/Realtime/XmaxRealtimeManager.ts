@@ -21,7 +21,7 @@ import type {
   UplinkVideoStatisticsListener
 } from "../../Foundation/RTC/VideoStatistics";
 import type { RealtimeVideoBeautyOptions, RealtimeVideoBeautyErrorListener } from "../../Service/Realtime/RealtimeVideoBeautyOptions";
-import { RemoteMediaFrameController } from "../../Render/Video/RemoteMediaFrameController";
+import type { RemoteMediaFrameController } from "../../Render/Video/RemoteMediaFrameController";
 import type { RealtimeMediaFrameListener } from "../../Service/Realtime/RealtimeMediaFrame";
 import type { RemoteMediaTracks } from "../../Foundation/Media/RemoteMediaTracks";
 import type { MediaControlling } from "../../Media/MediaControlling";
@@ -124,7 +124,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
   /**
    * The on-demand shared-result frame observer, without recording or file muxing.
    */
-  private readonly remoteMediaFrames = new RemoteMediaFrameController();
+  private readonly remoteMediaFrames: RemoteMediaFrameController;
 
   /**
    * The shared result-track observer, independent of WebCodecs.
@@ -339,6 +339,7 @@ export class XmaxRealtimeManager implements XmaxRealtimeManaging {
     this.streamController = components.streamController;
     this.mediaController = components.mediaController;
     this.renderController = components.renderController;
+    this.remoteMediaFrames = components.remoteMediaFrames;
     this.connectionManager = components.connectionManager;
     this.generationManager = components.generationManager;
     this.lifecycleManager = components.lifecycleManager;

@@ -263,6 +263,12 @@ await realtime.setRemoteMediaFrameListener(undefined);
 ```
 
 - Video includes active result beauty and excludes interaction effects and UI overlays.
+- On Agora, XmaxSDK sends a task-level video SEI such as
+  `task-abc?os=web&ai_generated=true&provider=xmax`. For remote video,
+  `packet.content.frame.contentMarking` contains the latest UTF-8 SEI text received
+  from the result publisher for that task. It remains undefined until the browser
+  receives a marking. The same text may appear on multiple frames. To retain it in
+  an exported file, write it as metadata in your recording pipeline.
 - Audio is taken before playback-volume processing. Muting playback does not mute
   observed PCM on supported platforms. No synthetic silence is added when no audio
   track exists; audio published later is observed after subscription.

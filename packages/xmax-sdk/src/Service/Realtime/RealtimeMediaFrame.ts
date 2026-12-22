@@ -55,6 +55,14 @@ export interface RealtimeVideoFrame {
   readonly frame: VideoFrame;
 
   /**
+   * The latest UTF-8 SEI text received for this remote Agora video and generation task.
+   *
+   * This task-level metadata may span multiple frames. It is absent on local frames
+   * and when no remote marking is available. Your app must preserve it when exporting video.
+   */
+  readonly contentMarking?: string;
+
+  /**
    * The presentation time, in microseconds, using the same time base as audio.
    */
   readonly presentationTimeStamp: number;

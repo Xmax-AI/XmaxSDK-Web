@@ -16,6 +16,7 @@ import { MediaController } from "../../Media/MediaController";
 import type { MediaControlling } from "../../Media/MediaControlling";
 import type { CameraControlling } from "../../Media/Camera/CameraControlling";
 import { RenderController } from "../../Render/RenderController";
+import { RemoteMediaFrameController } from "../../Render/Video/RemoteMediaFrameController";
 import type { RenderControlling } from "../../Render/RenderControlling";
 import { MediaService } from "../../Service/Media/MediaService";
 import type { ApiServicing } from "../../Service/Network/ApiServicing";
@@ -191,6 +192,11 @@ export interface XmaxRealtimeComponents {
    * The remote rendering controller.
    */
   readonly renderController: RenderControlling;
+
+  /**
+   * The result-frame observer bound to the selected RTC provider.
+   */
+  readonly remoteMediaFrames: RemoteMediaFrameController;
 
   /**
    * The session and RTC connection owner.
@@ -428,6 +434,7 @@ export class XmaxRealtimeFactory {
       streamController,
       mediaController,
       renderController,
+      remoteMediaFrames: new RemoteMediaFrameController(rtcManager.getRemoteContentMarking?.bind(rtcManager)),
       connectionManager,
       generationManager,
       lifecycleManager,

@@ -125,6 +125,21 @@ export interface RtcManaging {
   unpublishLocalVideo(): Promise<void>;
 
   /**
+   * Binds video content marking to a generation task or clears it when the task ends.
+   */
+  setContentMarkingTask?(
+    taskID?: string
+  ): void;
+
+  /**
+   * Returns the latest remote video marking for the specified publisher and task.
+   */
+  getRemoteContentMarking?(
+    userID: string,
+    taskID: string
+  ): string | undefined;
+
+  /**
    * Publishes the prepared audio track when supplied.
    *
    * @returns Whether a local audio track is published.

@@ -26,6 +26,7 @@ import type { RtcEventListener } from "../RtcEventListener";
 import type { RtcRoomJoinConfiguration, AgoraRoomJoinConfiguration } from "../RoomJoinConfiguration";
 import { RtcVideoEncoderPreference, type VideoEncodingConfiguration } from "../VideoEncodingConfiguration";
 import { AgoraRtcStatistics } from "./AgoraRtcStatistics";
+import { AgoraVideoContentMarking } from "./AgoraVideoContentMarking";
 
 /**
  * The pinned Agora SDK's DataStream extension, absent from its public client type.
@@ -147,6 +148,11 @@ export class AgoraRtcManager implements RtcManaging {
    * The external-video clone owned by this adapter.
    */
   private externalVideo?: ILocalVideoTrack;
+
+  /**
+   * The task and subscription bindings for video SEI in this client.
+   */
+  private readonly contentMarking = new AgoraVideoContentMarking();
 
   /**
    * Whether the external video is owned by the SDK camera controller.
@@ -327,6 +333,17 @@ export class AgoraRtcManager implements RtcManaging {
     sdk.setLogLevel(4);
     if (!region) {
       sdk.setArea([(this.environment === XmaxEnvironment.china ? "CHINA" : "GLOBAL") as AREAS]);
+      // Agora's runtime-only switch must be set before creating a client.
+      if ("setParameter" in sdk && typeof sdk.setParameter === "function") {
+        try {
+          sdk.setParameter(
+            "ENABLE_VIDEO_SEI",
+            true
+          );
+        } catch {
+          XmaxLogger.rtc.warning(() => "Agora video SEI is unavailable");
+        }
+      }
     }
 
     const client = sdk.createClient({
@@ -578,10 +595,16 @@ export class AgoraRtcManager implements RtcManaging {
           return;
         }
         try {
-          AgoraRtcStatistics.collect(
+          const sentBytes = AgoraRtcStatistics.collect(
             client,
             this.listener
           );
+          if (sentBytes !== undefined && this.videoPublishRequested && this.externalVideo) {
+            this.contentMarking.send(
+              this.externalVideo,
+              sentBytes
+            );
+          }
         }
         catch {
           XmaxLogger.rtc.warning(() => "Agora 统计采样失败 (Agora Statistics Failed)");
@@ -772,6 +795,7 @@ export class AgoraRtcManager implements RtcManaging {
     for (const cancel of this.activeSends) {
       cancel();
     }
+    this.contentMarking.clearSubscriptions();
     this.listener?.onRoomRejoining?.();
     for (const user of client.remoteUsers) {
       user.audioTrack?.stop();
@@ -803,6 +827,7 @@ export class AgoraRtcManager implements RtcManaging {
         client,
         version
       );
+      this.contentMarking.send(video);
     }
     if (this.audioPublishRequested && audio) {
       await this.run(() => client.publish(audio));
@@ -850,6 +875,34 @@ export class AgoraRtcManager implements RtcManaging {
       return;
     }
     await this.run(() => client.publish(camera));
+    if (this.videoPublishRequested && this.externalVideo === camera) {
+      this.contentMarking.send(camera);
+    }
+  }
+
+  /**
+   * Starts or clears marking independently of room signaling and generation readiness.
+   */
+  setContentMarkingTask(
+    taskID?: string
+  ): void {
+    this.contentMarking.setTask(taskID);
+    if (taskID && this.videoPublishRequested && this.externalVideo && !this.tokenExpired && !this.rejoinTask) {
+      this.contentMarking.send(this.externalVideo);
+    }
+  }
+
+  /**
+   * Returns the last SEI text received from this task's video publisher.
+   */
+  getRemoteContentMarking(
+    userID: string,
+    taskID: string
+  ): string | undefined {
+    return this.contentMarking.read(
+      userID,
+      taskID
+    );
   }
 
   /**
@@ -909,6 +962,9 @@ export class AgoraRtcManager implements RtcManaging {
     userID: string,
     subscribe: boolean
   ): Promise<MediaStreamTrack | undefined> {
+    if (!subscribe) {
+      this.contentMarking.unsubscribe(userID);
+    }
     if (!subscribe && this.rejoinTask) {
       return;
     }
@@ -933,6 +989,7 @@ export class AgoraRtcManager implements RtcManaging {
     }
 
     const version = this.roomVersion;
+    const bindMarking = this.contentMarking.prepareSubscription(userID);
     const track = await this.run(() => client.subscribe(
       user,
       "video"
@@ -940,6 +997,7 @@ export class AgoraRtcManager implements RtcManaging {
     if (client !== this.client || version !== this.roomVersion) {
       throw this.cancelled();
     }
+    bindMarking(track);
     return track.getMediaStreamTrack();
   }
 
@@ -1338,6 +1396,7 @@ export class AgoraRtcManager implements RtcManaging {
           return;
         }
         if (kind === "video") {
+          this.contentMarking.unsubscribe(String(user.uid));
           this.listener?.onRemoteVideoPublished(
             String(user.uid),
             false
@@ -1353,6 +1412,7 @@ export class AgoraRtcManager implements RtcManaging {
       "user-left",
       user => {
         if (mediaActive()) {
+          this.contentMarking.unsubscribe(String(user.uid));
           this.listener?.onRemoteVideoPublished(
             String(user.uid),
             false
@@ -1430,6 +1490,8 @@ export class AgoraRtcManager implements RtcManaging {
    */
   private clearRoom(): void {
     this.roomVersion++;
+    this.contentMarking.setTask(undefined);
+    this.contentMarking.clearSubscriptions();
     this.cancelRejoin?.();
     this.connection = undefined;
     this.tokenExpired = false;
