@@ -17,15 +17,15 @@ import type { RtcProvider } from "../../Foundation/RTC/RtcProvider";
 type QualityDirection = "uplink" | "downlink";
 
 /**
- * Successful levels retained for one hour, isolated by provider, model, and direction without storing
+ * Successful levels stepped one tier toward L1 every minute, isolated by provider, model, and direction without storing
  * media or credentials.
  */
 export class QualityHistory {
 
   /**
-   * The history lifetime, in milliseconds.
+   * The step interval, in milliseconds: older successful levels climb one tier toward L1 per minute.
    */
-  private static readonly expirationMs = 60 * 60 * 1000;
+  private static readonly expirationMs = 60 * 1000;
 
   /**
    * Creates model- and provider-specific quality history.
@@ -37,7 +37,8 @@ export class QualityHistory {
   ) { }
 
   /**
-   * Returns L2 for missing, expired, malformed, inaccessible, or clock-regressed history.
+   * Returns the stored level while fresh; once the step interval elapses, climbs one tier toward L1 and
+   * persists it. Missing, malformed, inaccessible, or clock-regressed history returns the initial level.
    */
   read(
     direction: QualityDirection
@@ -46,8 +47,13 @@ export class QualityHistory {
       const entry = JSON.parse(globalThis.localStorage.getItem(this.key(direction)) ?? "null");
       const now = this.now();
       if (entry && this.isValid(entry.level) && Number.isFinite(entry.savedAt) &&
-        entry.savedAt > 0 && now >= entry.savedAt && now - entry.savedAt < QualityHistory.expirationMs) {
-        return entry.level;
+        entry.savedAt > 0 && now >= entry.savedAt) {
+        if (now - entry.savedAt < QualityHistory.expirationMs) {
+          return entry.level;
+        }
+        const stepped = Math.max(1, entry.level - 1);
+        this.write(direction, stepped);
+        return stepped;
       }
     } catch { /**
      * Unavailable storage must not affect generation.
@@ -56,7 +62,7 @@ export class QualityHistory {
   }
 
   /**
-   * Stores a successful level and refreshes its one-hour lifetime; downlink success means signaling
+   * Stores a successful level and refreshes its one-minute step interval; downlink success means signaling
    * submission only.
    */
   write(
