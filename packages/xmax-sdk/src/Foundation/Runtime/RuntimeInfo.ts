@@ -11,7 +11,7 @@
 /**
  * The current SDK version.
  */
-export const XMAX_SDK_VERSION = "2.2.1";
+export const XMAX_SDK_VERSION = "2.2.2";
 
 /**
  * SDK and browser metadata included with business requests.
